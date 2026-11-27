@@ -8,9 +8,9 @@
  */
 import { Application, Container, Graphics, Sprite } from 'pixi.js';
 import type { AgentEvent, AgentState, ProjectedState } from '../../../shared/types.ts';
-import { TERMINAL_STATUSES } from '../../../shared/types.ts';
+import { TERMINAL_STATUSES, TODO_RUNTIME, type TodoUpdatedPayload } from '../../../shared/types.ts';
 import { flattenLanes, computeDescendantStats, eventTime, type LaneRow, type DescendantStats } from '../../../shared/projection.ts';
-import { ALL_WS, displayedState, now, useStore, type BubbleDetail, type LaneFilter } from '../state/store.ts';
+import { ALL_WS, displayedState, laneOrderMap, now, useStore, type BubbleDetail, type LaneFilter } from '../state/store.ts';
 import { ACTIVITY_COLOR, STATUS_COLOR, hexToNum, fmtAgo, fmtClock } from '../lib/format.ts';
 import { SPRITE_TEX, iconTexture, poseTextures, shadowTexture, type Icon, type Pose, type SpriteIdentity } from './sprites.ts';
 import { spriteOf } from '../lib/sprite.ts';
@@ -29,7 +29,7 @@ const C = {
   laneA: 0xffffff, laneB: 0xfbfcfe, laneChild: 0xf7f8fc, laneSel: 0xeef3ff, laneLine: 0xeef0f5, ruler: 0xffffff, rulerTick: 0xd5d9e3,
   grid: 0xf1f3f7, trace: 0xcfd4e0, now: 0x2f6fed, cursor: 0xe39b00, connector: 0xbfc5d6, future: 0xf3f4f8,
   tool: 0xf2b347, toolErr: 0xe0464e, toolDenied: 0xea6a1f, msg: 0xa3a9bc, reason: 0x7c5ce6, user: 0x1c2030, approval: 0xf2b400,
-  error: 0xe0464e, compact: 0x9b7cf0, checkpoint: 0x14a3bd, marker: 0xffffff, markerOpen: 0xeef3ff, markerLine: 0xd5d9e3, markerLineOpen: 0x2f6fed,
+  error: 0xe0464e, compact: 0x9b7cf0, checkpoint: 0x14a3bd, todoAdd: 0x2f6fed, todoDone: 0x1f9d63, todoGone: 0xa3a9bc, marker: 0xffffff, markerOpen: 0xeef3ff, markerLine: 0xd5d9e3, markerLineOpen: 0x2f6fed,
 };
 
 // ---------------------------------------------------------------------------
@@ -37,11 +37,11 @@ const C = {
 // ---------------------------------------------------------------------------
 
 const BUBBLE_TYPES: Record<BubbleDetail, Set<string>> = {
-  minimal: new Set(['approval_requested', 'agent_failed', 'agent_completed', 'agent_cancelled', 'agent_blocked', 'context_compacted', 'subagent_spawned', 'error_encountered']),
+  minimal: new Set(['approval_requested', 'agent_failed', 'agent_completed', 'agent_cancelled', 'agent_blocked', 'context_compacted', 'subagent_spawned', 'error_encountered', 'todo_updated']),
   normal: new Set(['approval_requested', 'agent_failed', 'agent_completed', 'agent_cancelled', 'agent_blocked', 'context_compacted', 'subagent_spawned', 'error_encountered',
-    'tool_started', 'message_emitted', 'checkpoint_created', 'agent_started', 'approval_resolved', 'agent_paused', 'agent_resumed', 'agent_unblocked', 'agent_idle']),
+    'tool_started', 'message_emitted', 'checkpoint_created', 'agent_started', 'approval_resolved', 'agent_paused', 'agent_resumed', 'agent_unblocked', 'agent_idle', 'todo_updated']),
   verbose: new Set(['approval_requested', 'agent_failed', 'agent_completed', 'agent_cancelled', 'agent_blocked', 'context_compacted', 'subagent_spawned', 'error_encountered',
-    'tool_started', 'tool_completed', 'message_emitted', 'checkpoint_created', 'agent_started', 'approval_resolved', 'agent_paused', 'agent_resumed', 'agent_unblocked', 'agent_idle']),
+    'tool_started', 'tool_completed', 'message_emitted', 'checkpoint_created', 'agent_started', 'approval_resolved', 'agent_paused', 'agent_resumed', 'agent_unblocked', 'agent_idle', 'todo_updated']),
 };
 const PRIORITY: Partial<Record<string, number>> = { approval_requested: 5, agent_failed: 5, agent_blocked: 4, error_encountered: 3, agent_completed: 3, subagent_spawned: 2, context_compacted: 2 };
 const BUBBLE_MS = 5200;
@@ -55,6 +55,7 @@ function toneFor(e: AgentEvent | null, a: AgentState): string {
   if (e.type === 'tool_completed' && (e.payload as { status?: string })?.status !== 'ok') return 'failed';
   if (e.type === 'agent_blocked') return 'blocked';
   if (e.type === 'agent_completed' || e.type === 'checkpoint_created') return 'done';
+  if (e.type === 'todo_updated') { const op = (e.payload as { op?: string })?.op; return op === 'done' || op === 'clear' ? 'done' : op === 'remove' ? 'quiet' : ''; }
   if (e.type === 'message_emitted' && (e.payload as { kind?: string })?.kind === 'reasoning_summary') return 'quiet';
   if (e.type === 'agent_idle' || e.type === 'agent_paused') return 'quiet';
   return '';
@@ -102,6 +103,8 @@ export class TimelineRenderer {
   private lastFilterKey: string | null = null;
   private lastHiddenRef: unknown = null;
   private lastArchivedRef: unknown = null;
+  private lastOrderRef: unknown = null;
+  private lastWorkspacesRef: unknown = null;
   private lastWs: string | null = null;
   rows: LaneRow[] = [];
   descendants = new Map<string, DescendantStats>();
@@ -176,7 +179,7 @@ export class TimelineRenderer {
 
     this.endTime = view.follow ? tNow + this.rightPadMs(view.msPerPx) : view.endTime;
     const head = view.cursor ?? tNow;
-    this.updateRows(state, st.expanded[st.activeWs ?? ''], laneFilterKey(st.activeWs, settings), settings, tNow, st.hiddenAgents, st.archivedAgents);
+    this.updateRows(state, st.expanded[st.activeWs ?? ''], laneFilterKey(st.activeWs, settings), settings, tNow, st.hiddenAgents, st.archivedAgents, st.laneOrder, st.workspaces);
 
     const bg = this.bg, tr = this.tracks, ov = this.overlay;
     bg.clear(); tr.clear(); ov.clear();
@@ -273,25 +276,29 @@ export class TimelineRenderer {
 
   private updateRows(
     state: ProjectedState | null, expanded: string[] | undefined, filterKey: string,
-    settings: { laneFilter: LaneFilter; allWorkspace: string; allRuntime: string; showHiddenAgents: boolean; showArchivedAgents: boolean },
+    settings: { laneFilter: LaneFilter; allWorkspace: string; allRuntime: string; showHiddenAgents: boolean; showArchivedAgents: boolean; showLists: boolean },
     tNow: number, hidden: Record<string, true>, archived: Record<string, true>,
+    laneOrder: string[], workspaces: { id: string; archived: boolean }[],
   ): void {
     if (!state) {
       if (this.rows.length) { this.rows = []; this.emitRows(); }
       return;
     }
     if (state === this.lastStateRef && state.appliedCount === this.lastApplied && expanded === this.lastExpandedRef && filterKey === this.lastFilterKey
-      && hidden === this.lastHiddenRef && archived === this.lastArchivedRef) return;
+      && hidden === this.lastHiddenRef && archived === this.lastArchivedRef && laneOrder === this.lastOrderRef && workspaces === this.lastWorkspacesRef) return;
     this.lastHiddenRef = hidden;
     this.lastArchivedRef = archived;
+    this.lastOrderRef = laneOrder;
+    this.lastWorkspacesRef = workspaces;
     this.lastStateRef = state;
     this.lastApplied = state.appliedCount;
     this.lastExpandedRef = expanded;
     this.lastFilterKey = filterKey;
     this.descendants = computeDescendantStats(state);
-    const filter = rootFilter(filterKey.startsWith('all|'), settings, this.descendants, tNow);
+    const archivedWs = new Set(workspaces.filter((w) => w.archived).map((w) => w.id));
+    const filter = rootFilter(filterKey.startsWith('all|'), { ...settings, archivedWs }, this.descendants, tNow);
     const visible = (a: AgentState) => (settings.showHiddenAgents || !hidden[a.id]) && (settings.showArchivedAgents || !archived[a.id]);
-    const next = flattenLanes(state, new Set(expanded ?? []), filter, visible);
+    const next = flattenLanes(state, new Set(expanded ?? []), filter, visible, laneOrderMap());
     const changed = next.length !== this.rows.length || next.some((r, i) => r.agentId !== this.rows[i]?.agentId || r.expanded !== this.rows[i]?.expanded);
     this.rows = next;
     if (changed) this.emitRows();
@@ -399,6 +406,23 @@ export class TimelineRenderer {
         case 'tool_started':
           if (Math.abs(lastMarkX - x) >= 6) this.tickHits.push({ x, y: ty - 5, eventId: e.id, agentId: a.id });
           break;
+        case 'todo_updated': {
+          const op = (e.payload as unknown as TodoUpdatedPayload | undefined)?.op;
+          if (op === 'move') break;
+          if (op === 'done' || op === 'clear') {
+            tr.circle(x, ty, 4.6).fill({ color: C.todoDone }).stroke({ width: 1.5, color: 0xffffff });
+            tr.moveTo(x - 2, ty + 0.1).lineTo(x - 0.5, ty + 1.6).lineTo(x + 2.2, ty - 1.4).stroke({ width: 1.4, color: 0xffffff, cap: 'round', join: 'round' });
+            this.tickHits.push({ x, y: ty, eventId: e.id, agentId: a.id });
+            lastMarkX = x;
+          } else {
+            if (Math.abs(lastMsgX - x) < 3) break;
+            lastMsgX = x;
+            const col = op === 'add' ? C.todoAdd : op === 'remove' ? C.todoGone : C.msg;
+            tr.circle(x, ty - 14, op === 'add' ? 2.4 : 1.9).fill({ color: col, alpha: 0.9 });
+            this.tickHits.push({ x, y: ty - 14, eventId: e.id, agentId: a.id });
+          }
+          break;
+        }
         default:
           break;
       }
@@ -521,6 +545,15 @@ export class TimelineRenderer {
     const alt = (period: number) => (!reduced && Math.floor(clock / period) % 2 === 1);
     const bob = (period: number) => (reduced ? 0 : Math.floor(clock / period) % 2 === 1 ? -1 : 0);
     if (walking) return { pose: alt(120) ? 'walk2' : 'walk1', icon: null, iconColor: '', alpha: 1, bob: 0 };
+    if (a.runtime === TODO_RUNTIME) {
+      // Lists: standing by while tasks are open, cheering when everything is checked, dozing when empty.
+      if (a.status === 'completed') {
+        const celebrating = a.endedAt !== null && head - a.endedAt < 2200;
+        return { pose: celebrating ? (alt(220) ? 'cheer' : 'stand') : 'cheer', icon: 'check', iconColor: STATUS_COLOR.completed, alpha: 1, bob: 0 };
+      }
+      const open = a.todo?.items.some((x) => !x.done) ?? false;
+      return open ? { pose: 'stand', icon: null, iconColor: '', alpha: 1, bob: bob(900) } : { pose: 'sleep', icon: null, iconColor: '', alpha: 0.85, bob: 0 };
+    }
     switch (a.status) {
       case 'waiting_approval': return { pose: 'raise', icon: 'alert', iconColor: STATUS_COLOR.waiting_approval, alpha: 1, bob: 0 };
       case 'blocked': return { pose: 'brace', icon: 'warn', iconColor: STATUS_COLOR.blocked, alpha: 1, bob: 0 };
@@ -733,26 +766,31 @@ function fmtRuler(t: number, step: number): string {
 
 const ATTENTION = new Set(['waiting_approval', 'blocked', 'failed']);
 
-function laneFilterKey(activeWs: string | null, st: { laneFilter: LaneFilter; allWorkspace: string; allRuntime: string; showHiddenAgents: boolean; showArchivedAgents: boolean }): string {
-  const vis = `${st.showHiddenAgents ? 'H' : ''}${st.showArchivedAgents ? 'A' : ''}`;
+function laneFilterKey(activeWs: string | null, st: { laneFilter: LaneFilter; allWorkspace: string; allRuntime: string; showHiddenAgents: boolean; showArchivedAgents: boolean; showLists: boolean }): string {
+  const vis = `${st.showHiddenAgents ? 'H' : ''}${st.showArchivedAgents ? 'A' : ''}${st.showLists ? 'L' : ''}`;
   return activeWs === ALL_WS ? `all|${st.laneFilter}|${st.allWorkspace}|${st.allRuntime}|${vis}` : `ws|${st.laneFilter}|${vis}`;
 }
 
 export function rootFilter(
-  isAll: boolean, st: { laneFilter: LaneFilter; allWorkspace: string; allRuntime: string },
+  isAll: boolean, st: { laneFilter: LaneFilter; allWorkspace: string; allRuntime: string; showLists?: boolean; archivedWs?: Set<string> },
   desc: Map<string, DescendantStats>, tNow: number,
 ): ((a: AgentState) => boolean) | undefined {
   const checks: ((a: AgentState) => boolean)[] = [];
-  if (isAll && st.allWorkspace !== 'all') checks.push((a) => a.workspaceId === st.allWorkspace);
+  const isList = (a: AgentState) => a.runtime === TODO_RUNTIME;
+  // List lanes: shown in every view unless turned off or the list is archived.
+  checks.push((a) => !isList(a) || (st.showLists !== false && !st.archivedWs?.has(a.workspaceId)));
+  // Lists don't belong to an agent workspace, so the workspace filter leaves them in.
+  if (isAll && st.allWorkspace !== 'all') checks.push((a) => isList(a) || a.workspaceId === st.allWorkspace);
   if (isAll && st.allRuntime !== 'all') checks.push((a) => a.runtime === st.allRuntime);
   if (st.laneFilter === 'active') {
     checks.push((a) => {
+      if (isList(a)) return a.status === 'idle' && (a.todo?.items.some((x) => !x.done) ?? false);
       const d = desc.get(a.id);
       const recent = Math.max(a.lastEventAt, d?.lastEventAt ?? 0) > tNow - 10 * 60_000;
       return recent || (!TERMINAL_STATUSES.has(a.status) && a.status !== 'idle');
     });
   } else if (st.laneFilter === 'attention') {
-    checks.push((a) => ATTENTION.has(a.status) || Object.entries(desc.get(a.id)?.byStatus ?? {}).some(([k, n]) => ATTENTION.has(k) && (n ?? 0) > 0));
+    checks.push((a) => !isList(a) && ATTENTION.has(a.status) || Object.entries(desc.get(a.id)?.byStatus ?? {}).some(([k, n]) => ATTENTION.has(k) && (n ?? 0) > 0));
   }
-  return checks.length ? (a) => checks.every((c) => c(a)) : undefined;
+  return (a) => checks.every((c) => c(a));
 }

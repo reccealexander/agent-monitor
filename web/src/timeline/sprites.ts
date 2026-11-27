@@ -632,6 +632,29 @@ const BIRDS: Partial<Record<SpriteKind, BirdSpec>> = {
       ell(ctx, 36, 19, 2.4, 1.8); paint(ctx, '#2b2f3a');
     },
   },
+  woodpecker: {
+    // Black woodpecker: all black, red crown, pale eyes, long ivory chisel bill, stiff pointed tail.
+    natural: '#2b2d36',
+    body: [36, 47, 15, 16.5],
+    head: [36, 24, 13.5],
+    wing: [21.5, 44, 20, 10],
+    eyes: [24.5, 6, 2],
+    legs: { dx: 5.5, top: 62, color: '#6b7183', style: 'toes' },
+    behind: (ctx, p) => { poly(ctx, [31.5, 57, 40.5, 57, 38.4, 69.5, 36, 72.5, 33.6, 69.5]); fillStroke(ctx, p); },
+    under: (ctx) => {
+      // red crown with a slight crest peak
+      ctx.beginPath(); ctx.moveTo(26.4, 17.6);
+      ctx.quadraticCurveTo(28, 9.6, 34.4, 4.6); ctx.quadraticCurveTo(37.4, 7, 38.6, 10.6);
+      ctx.quadraticCurveTo(44.6, 12.4, 45.6, 17.6); ctx.quadraticCurveTo(36, 13.8, 26.4, 17.6);
+      paint(ctx, '#e0343c');
+      ell(ctx, 30, 24.5, 3.3, 3.3); paint(ctx, '#f1ead2');
+      ell(ctx, 42, 24.5, 3.3, 3.3); paint(ctx, '#f1ead2');
+    },
+    over: (ctx, d) => {
+      coneBeak(ctx, d, 28.8, 2.6, 9, '#e6dcc0', '#cdc2a3');
+      if (d.mouth !== 'open') { poly(ctx, [34.9, 34.6, 37.1, 34.6, 36, 37.8]); paint(ctx, '#7d7766'); }
+    },
+  },
 };
 
 function drawBird(ctx: Ctx, sp: BirdSpec, pose: Pose, layer: 'body' | 'detail' | 'all', p: Partial<Palette>) {
@@ -804,38 +827,97 @@ function drawCritter(ctx: Ctx, sp: CritterSpec, pose: Pose, layer: 'body' | 'det
 }
 
 // ---------------------------------------------------------------------------
+// Notepad: the default sprite for to-do list lanes
+// ---------------------------------------------------------------------------
+
+const NOTEPAD_NATURAL = '#e9a55b';
+
+/** A clipboard with legs: the board takes the tint; paper, clip, face and checklist are detail. */
+function drawNotepad(ctx: Ctx, pose: Pose, layer: 'body' | 'detail' | 'all', p: Partial<Palette>) {
+  const d = POSES[pose];
+  ctx.save();
+  ctx.scale(UNIT, UNIT);
+  ctx.lineJoin = 'round';
+  if (layer !== 'detail') {
+    const feet = d.legs === 'stand' ? [[29, 68], [43, 68]] : d.legs === 'stepA' ? [[24, 68], [45, 65]] : [[27, 65], [48, 68]];
+    capsule(ctx, 30, 55, feet[0][0], feet[0][1], 6.5, p);
+    capsule(ctx, 42, 55, feet[1][0], feet[1][1], 6.5, p);
+    const arm = (sx: number, sy: number, deg: number, side: -1 | 1) => {
+      const a = (deg * Math.PI) / 180;
+      capsule(ctx, sx, sy, sx + side * Math.sin(a) * 13, sy + Math.cos(a) * 13, 6, p);
+    };
+    arm(16, 36, d.armL, -1);
+    arm(56, 36, d.armR, 1);
+    rr(ctx, 14, 7, 44, 50, 9); fillStroke(ctx, p);
+  }
+  if (layer !== 'body') {
+    rr(ctx, 19, 13, 34, 39, 5); paint(ctx, '#ffffff');
+    ctx.strokeStyle = '#e3e6ee'; ctx.lineWidth = 1; ctx.stroke();
+    rr(ctx, 27, 3.5, 18, 8, 3); paint(ctx, '#9aa1b6');
+    rr(ctx, 31.5, 5.5, 9, 3, 1.5); paint(ctx, '#6f778c');
+    eyePair(ctx, d.eyes, 36, 6.5, 22.5, 2.6);
+    cheeks(ctx, 27, 11);
+    ctx.strokeStyle = MOUTH_INK; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+    if (d.mouth === 'open') { ell(ctx, 36, 28.6, 1.9, 1.6); paint(ctx, MOUTH_INK); }
+    else {
+      ctx.beginPath();
+      if (d.mouth === 'smile') { ctx.moveTo(33.4, 27.6); ctx.quadraticCurveTo(36, 30, 38.6, 27.6); }
+      else if (d.mouth === 'frown') { ctx.moveTo(33.6, 29.4); ctx.quadraticCurveTo(36, 27.2, 38.4, 29.4); }
+      else { ctx.moveTo(34, 28.4); ctx.lineTo(38, 28.4); }
+      ctx.stroke();
+    }
+    // Checklist; every box ticked while celebrating.
+    const ticked = d.eyes === 'happy';
+    [35.5, 41, 46.5].forEach((y, k) => {
+      rr(ctx, 23, y - 2, 4.2, 4.2, 1.1);
+      if (ticked) { paint(ctx, '#2fb37a'); } else { ctx.strokeStyle = '#b3b9c9'; ctx.lineWidth = 1; ctx.stroke(); }
+      if (ticked) {
+        ctx.beginPath(); ctx.moveTo(23.9, y + 0.1); ctx.lineTo(24.9, y + 1.1); ctx.lineTo(26.4, y - 0.9);
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 0.9; ctx.stroke();
+      }
+      ctx.beginPath(); ctx.moveTo(30, y + 0.1); ctx.lineTo(48 - k * 4, y + 0.1);
+      ctx.strokeStyle = '#cfd4e0'; ctx.lineWidth = 1.6; ctx.lineCap = 'round'; ctx.stroke();
+    });
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
 // Catalogue
 // ---------------------------------------------------------------------------
 
-export type SpriteFamily = 'bird' | 'robot' | 'animal';
+export type SpriteFamily = 'bird' | 'robot' | 'animal' | 'list';
 
 export const KIND_LABEL: Record<SpriteKind, string> = {
   owl: 'Owl', penguin: 'Penguin', duck: 'Duck', parrot: 'Parrot', toucan: 'Toucan', flamingo: 'Flamingo',
   chick: 'Chick', robin: 'Robin', crow: 'Crow', bluejay: 'Blue jay',
   eagle: 'Bonelli’s eagle', galah: 'Galah', woodcock: 'American woodcock', 'little-penguin': 'Little penguin',
-  quail: 'Stubble quail', swan: 'Mute swan',
+  quail: 'Stubble quail', swan: 'Mute swan', woodpecker: 'Black woodpecker',
   robot: 'Robot', 'robot-crest': 'Robot (crest)', 'robot-ears': 'Robot (ears)',
   cat: 'Cat', fox: 'Fox', frog: 'Frog',
+  notepad: 'Notepad',
 };
 
 const ROBOT_ACC: Partial<Record<SpriteKind, Accessory>> = { robot: 'antenna', 'robot-crest': 'crest', 'robot-ears': 'ears' };
 
 export function familyOf(kind: SpriteKind): SpriteFamily {
-  return ROBOT_ACC[kind] ? 'robot' : BIRDS[kind] ? 'bird' : 'animal';
+  return kind === 'notepad' ? 'list' : ROBOT_ACC[kind] ? 'robot' : BIRDS[kind] ? 'bird' : 'animal';
 }
 
 export const KINDS_BY_FAMILY: Record<SpriteFamily, SpriteKind[]> = {
   bird: SPRITE_KINDS.filter((k) => familyOf(k) === 'bird'),
   robot: SPRITE_KINDS.filter((k) => familyOf(k) === 'robot'),
   animal: SPRITE_KINDS.filter((k) => familyOf(k) === 'animal'),
+  list: SPRITE_KINDS.filter((k) => familyOf(k) === 'list'),
 };
 
 /** The species' own colouring; null for robots, which take a colour per agent. */
 export function naturalColor(kind: SpriteKind): string | null {
-  return BIRDS[kind]?.natural ?? CRITTERS[kind]?.natural ?? null;
+  return kind === 'notepad' ? NOTEPAD_NATURAL : BIRDS[kind]?.natural ?? CRITTERS[kind]?.natural ?? null;
 }
 
 function drawKind(ctx: Ctx, kind: SpriteKind, pose: Pose, layer: 'body' | 'detail' | 'all', p: Partial<Palette>) {
+  if (kind === 'notepad') return drawNotepad(ctx, pose, layer, p);
   const acc = ROBOT_ACC[kind];
   if (acc) return drawRobot(ctx, pose, acc, layer, p);
   const bird = BIRDS[kind];
@@ -895,7 +977,8 @@ export const PICKER_COLORS = [...BODY_COLORS, '#ef6461', '#a47b57', '#3b4561', '
 /** Default style for agents without their own pick: a family mix or one kind for everyone. */
 export type SpriteStyle = 'robots' | 'birds' | 'animals' | 'mixed' | SpriteKind;
 export const STYLE_POOLS: Record<'robots' | 'birds' | 'animals' | 'mixed', readonly SpriteKind[]> = {
-  robots: KINDS_BY_FAMILY.robot, birds: KINDS_BY_FAMILY.bird, animals: KINDS_BY_FAMILY.animal, mixed: SPRITE_KINDS,
+  robots: KINDS_BY_FAMILY.robot, birds: KINDS_BY_FAMILY.bird, animals: KINDS_BY_FAMILY.animal,
+  mixed: SPRITE_KINDS.filter((k) => familyOf(k) !== 'list'),
 };
 
 export interface SpriteIdentity { kind: SpriteKind; color: string; colorNum: number; key: string }
@@ -920,6 +1003,8 @@ export function resolveSprite(agentId: string, hint: string | undefined, choice:
   let kind: SpriteKind;
   let natural = true;
   if (choice?.kind) kind = choice.kind;
+  // To-do lists keep the notepad whatever the agents' style, so they read as lists.
+  else if (hint === 'notepad') kind = 'notepad';
   else if (isSpriteKind(style)) { kind = style; natural = false; }
   else {
     const pool = STYLE_POOLS[style] ?? STYLE_POOLS.robots;

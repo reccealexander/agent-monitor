@@ -30,7 +30,16 @@ export function hexToNum(hex: string): number {
   return parseInt(hex.slice(1), 16);
 }
 
+/** "3 open · 2 done" for a list lane's tasks. */
+export function todoCounts(items: { done: boolean }[] | undefined): { open: number; done: number; text: string } {
+  const open = items?.filter((x) => !x.done).length ?? 0;
+  const done = (items?.length ?? 0) - open;
+  const text = open === 0 && done === 0 ? 'Empty list' : open === 0 ? `All ${done} done` : `${open} open${done ? ` · ${done} done` : ''}`;
+  return { open, done, text };
+}
+
 export function statusDetail(a: AgentState): string {
+  if (a.runtime === 'todo') return todoCounts(a.todo?.items).text;
   if (a.status === 'running') return a.activity === 'tool' ? 'Running a tool' : a.activity === 'thinking' ? 'Thinking' : 'Running';
   return STATUS_LABEL[a.status];
 }

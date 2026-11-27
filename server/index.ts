@@ -189,6 +189,12 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 200, { ok: true, name: name || null, paseo: paseoResult, paseoError });
     }
+    if (p === '/api/lane-order' && method === 'GET') return json(res, 200, { ids: hub.laneOrder() });
+    if (p === '/api/lane-order' && method === 'PUT') {
+      const b = (await readBody(req)) as { ids?: unknown };
+      if (!Array.isArray(b?.ids)) return json(res, 400, { ok: false, error: 'ids must be an array of agent ids' });
+      return json(res, 200, { ok: true, ids: hub.setLaneOrder(b.ids as string[]) });
+    }
     const spriteMatch = p.match(/^\/api\/agents\/([^/]{1,300})\/sprite$/);
     if (spriteMatch && method === 'PUT') {
       const agentId = decodeURIComponent(spriteMatch[1]);

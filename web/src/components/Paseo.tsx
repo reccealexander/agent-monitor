@@ -80,10 +80,12 @@ let lastOpen = { id: '', at: 0 };
 /** `explicit`: a deliberate gesture (double-click), so explain when nothing can open. */
 export async function openAgentInPaseoFromSprite(agentId: string, explicit = false): Promise<void> {
   const st = useStore.getState();
-  if (!st.paseo?.available) { if (explicit) st.showToast(st.paseo?.reason ?? 'Paseo isn’t set up on this Mac', 'error'); return; }
   const state = displayedState();
   const a = state?.agents.get(agentId);
   if (!a) return;
+  // To-do lists aren't Paseo agents: a deliberate double-click opens the list itself.
+  if (a.runtime === 'todo') { if (explicit) st.setActiveWs(a.workspaceId); return; }
+  if (!st.paseo?.available) { if (explicit) st.showToast(st.paseo?.reason ?? 'Paseo isn’t set up on this Mac', 'error'); return; }
   if (a.runtime === 'simulator') { if (explicit) st.showToast('Simulated agents have nothing to open in Paseo'); return; }
   if (lastOpen.id === agentId && Date.now() - lastOpen.at < 1500) return; // ignore double-clicks
   lastOpen = { id: agentId, at: Date.now() };

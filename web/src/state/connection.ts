@@ -7,7 +7,7 @@
  *  - If the server restarted (new bootId) or too much was missed: reload.
  */
 import { isTodoWorkspace, type AgentEvent, type ControlRequest, type ControlResult, type ServerMessage, type SpriteChoice, type TodoItem, type Workspace, type WorkspaceKind } from '../../../shared/types.ts';
-import { ALL_WS, beginAllView, finishAllView, getWsData, ingestEvents, replaceWorkspaceEvents, resetAllData, useStore, wsData } from './store.ts';
+import { ALL_WS, beginAllView, dropWorkspaceEvents, finishAllView, getWsData, ingestEvents, listWorkspaceIds, loadedListEvents, replaceWorkspaceEvents, resetAllData, useStore, wsData } from './store.ts';
 
 let ws: WebSocket | null = null;
 let lastSeq = 0;
@@ -60,7 +60,9 @@ function handle(msg: ServerMessage): void {
       const removed = before.filter((w) => !ids.has(w.id)).map((w) => w.id);
       useStore.setState({ workspaces: msg.workspaces });
       if (removed.length) {
+        const removedLists = before.filter((w) => removed.includes(w.id) && isTodoWorkspace(w)).map((w) => w.id);
         for (const id of removed) wsData.delete(id);
+        if (removedLists.length) dropWorkspaceEvents(removedLists);
         wsData.delete(ALL_WS); // rebuilt without the removed workspace
         const active = useStore.getState().activeWs;
         if (active === ALL_WS) void loadWorkspace(ALL_WS);
@@ -74,6 +76,9 @@ function handle(msg: ServerMessage): void {
       break;
     case 'archived_agents':
       useStore.setState({ archivedAgents: Object.fromEntries(msg.ids.map((id) => [id, true as const])) });
+      break;
+    case 'lane_order':
+      useStore.setState({ laneOrder: msg.ids });
       break;
     case 'sprites':
       useStore.setState({ spriteChoices: msg.sprites });
@@ -113,15 +118,18 @@ function pickWorkspace(list: Workspace[]): void {
 
 export async function loadWorkspace(id: string): Promise<void> {
   if (id === ALL_WS) return loadAll();
-  if (isTodoWorkspace(useStore.getState().workspaces.find((w) => w.id === id))) return; // tasks arrive over the WebSocket
+  const isList = isTodoWorkspace(useStore.getState().workspaces.find((w) => w.id === id));
   const d = getWsData(id);
   if (d.loaded || d.loading) return;
   d.loading = true;
   try {
+    // Agent timelines also show every to-do list lane, so make sure lists are loaded too.
+    const lists = isList ? Promise.resolve() : loadLists();
     const r = await fetch(`/api/workspaces/${encodeURIComponent(id)}/events`);
     const body = (await r.json()) as { events: AgentEvent[]; latestSeq: number };
     trackSeq(body.events);
-    replaceWorkspaceEvents(id, body.events);
+    await lists;
+    replaceWorkspaceEvents(id, isList ? body.events : [...body.events, ...loadedListEvents()]);
   } catch (err) {
     d.loading = false;
     useStore.getState().showToast(`Could not load workspace: ${(err as Error).message}`, 'error');
@@ -150,6 +158,7 @@ export const api = {
   renameAgent: (agentId: string, name: string | null, syncPaseo: boolean) =>
     request<{ ok: boolean; name: string | null; paseo: 'renamed' | 'restored' | 'not-in-paseo' | 'failed' | 'skipped'; paseoError?: string }>(
       'PUT', `/api/agents/${encodeURIComponent(agentId)}/name`, { name, syncPaseo }),
+  setLaneOrder: (ids: string[]) => request<{ ok: boolean; ids: string[] }>('PUT', '/api/lane-order', { ids }),
   setSprite: (agentId: string, choice: SpriteChoice | null) =>
     request<{ ok: boolean; sprite: SpriteChoice | null }>('PUT', `/api/agents/${encodeURIComponent(agentId)}/sprite`, choice ?? {}),
   archiveAgent: (agentId: string, archived: boolean, syncPaseo: boolean) =>
@@ -172,13 +181,23 @@ export const api = {
   },
 };
 
+/** Load every to-do list's lane history (small: one lane per list). */
+let listsLoad: Promise<void> | null = null;
+function loadLists(): Promise<void> {
+  const ids = [...listWorkspaceIds()].filter((id) => !wsData.get(id)?.loaded);
+  if (!ids.length) return Promise.resolve();
+  if (listsLoad) return listsLoad;
+  listsLoad = Promise.all(ids.map((id) => loadWorkspace(id))).then(() => { listsLoad = null; });
+  return listsLoad;
+}
+
 /** Load every non-archived workspace into the combined "All agents" view. */
 let allLoad: Promise<void> | null = null;
 function loadAll(): Promise<void> {
   if (wsData.get(ALL_WS)?.loaded) return Promise.resolve();
   if (allLoad && wsData.has(ALL_WS)) return allLoad;
   beginAllView();
-  const ids = useStore.getState().workspaces.filter((w) => !w.archived && !isTodoWorkspace(w)).map((w) => w.id);
+  const ids = useStore.getState().workspaces.filter((w) => !w.archived).map((w) => w.id);
   allLoad = Promise.all(ids.map((id) => loadWorkspace(id))).then(() => { finishAllView(); allLoad = null; });
   return allLoad;
 }

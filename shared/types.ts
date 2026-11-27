@@ -27,14 +27,32 @@ export type AgentEventType =
   | 'error_encountered' // non-terminal error (tool error, API error, …)
   | 'agent_blocked' // cannot proceed for a reason other than approval (rate limit, lock, …)
   | 'agent_unblocked'
-  | 'agent_idle'; // interactive session finished a turn and is waiting for user input
+  | 'agent_idle' // interactive session finished a turn and is waiting for user input
+  | 'todo_updated'; // a task on a to-do list lane changed (runtime "todo")
 
 export const AGENT_EVENT_TYPES: readonly AgentEventType[] = [
   'agent_started', 'message_emitted', 'tool_started', 'tool_completed', 'subagent_spawned',
   'context_updated', 'context_compacted', 'approval_requested', 'approval_resolved',
   'checkpoint_created', 'agent_paused', 'agent_resumed', 'agent_failed', 'agent_completed',
-  'agent_cancelled', 'error_encountered', 'agent_blocked', 'agent_unblocked', 'agent_idle',
+  'agent_cancelled', 'error_encountered', 'agent_blocked', 'agent_unblocked', 'agent_idle', 'todo_updated',
 ];
+
+/** Runtime id of to-do list lanes; their agent id is `todo:<list workspace id>`. */
+export const TODO_RUNTIME = 'todo';
+export const todoAgentId = (workspaceId: string) => `todo:${workspaceId}`;
+export function isTodoAgent(a: { runtime?: string } | null | undefined): boolean {
+  return a?.runtime === TODO_RUNTIME;
+}
+
+/** A task as recorded in a list lane's history (mirrors the authoritative `todos` table). */
+export interface TodoSnapshot { id: string; text: string; done: boolean; position: number; createdAt: number; completedAt: number | null }
+
+export interface TodoUpdatedPayload {
+  op: 'add' | 'done' | 'reopen' | 'edit' | 'move' | 'remove' | 'clear';
+  task?: TodoSnapshot;
+  /** For `clear`: the completed tasks that were removed. */
+  removedIds?: string[];
+}
 
 export interface AgentEvent {
   /** Globally unique and deterministic for a given source record, so re-ingestion dedupes. */
@@ -309,6 +327,8 @@ export interface AgentIndexEntry {
   lastAction: string | null;
   /** Approval description or blocked reason, when relevant. */
   attentionDetail: string | null;
+  /** To-do list lanes only. */
+  todo?: { open: number; done: number };
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +345,7 @@ export type ServerMessage =
   | { type: 'aliases'; aliases: Record<string, string> }
   | { type: 'archived_agents'; ids: string[] }
   | { type: 'sprites'; sprites: Record<string, SpriteChoice> }
+  | { type: 'lane_order'; ids: string[] }
   | { type: 'todos'; todos: TodoItem[] }
   | { type: 'resync_required'; reason: string };
 
@@ -437,6 +458,8 @@ export interface AgentState {
   checkpoints: { at: number; label: string; eventId: string }[];
   /** true when created from a spawn/child reference before its own agent_started arrived. */
   placeholder: boolean;
+  /** To-do list lanes only: the tasks as of this point in history. */
+  todo?: { items: TodoSnapshot[] };
 }
 
 export interface ProjectedState {
@@ -456,9 +479,10 @@ export interface ProjectedState {
 
 export const SPRITE_KINDS = [
   'owl', 'penguin', 'duck', 'parrot', 'toucan', 'flamingo', 'chick', 'robin', 'crow', 'bluejay',
-  'eagle', 'galah', 'woodcock', 'little-penguin', 'quail', 'swan',
+  'eagle', 'galah', 'woodcock', 'little-penguin', 'quail', 'swan', 'woodpecker',
   'robot', 'robot-crest', 'robot-ears',
   'cat', 'fox', 'frog',
+  'notepad',
 ] as const;
 export type SpriteKind = typeof SPRITE_KINDS[number];
 

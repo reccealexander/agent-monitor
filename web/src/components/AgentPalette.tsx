@@ -141,7 +141,7 @@ export function AgentPalette() {
               <div key={a.id} data-idx={i} role="option" aria-selected={i === sel}
                 onMouseMove={() => setSel(i)} onClick={() => choose(a)}
                 className={`grid cursor-pointer grid-cols-[28px_minmax(0,1fr)_150px_96px_88px] items-center gap-3 rounded-xl px-3 py-2 ${i === sel ? 'bg-[#eef3ff]' : ''}`}>
-                <img src={spriteDataUrl(spriteOf(a.id), a.status === 'failed' ? 'fail' : 'stand', 28)} width={28} height={28} alt="" className="h-7 w-7 object-contain" />
+                <img src={spriteDataUrl(spriteOf(a.id, a.runtime === 'todo' ? 'notepad' : undefined), a.status === 'failed' ? 'fail' : 'stand', 28)} width={28} height={28} alt="" className="h-7 w-7 object-contain" />
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-[13.5px] font-bold text-ink" title={a.originalName ? `Originally “${a.originalName}”` : undefined}>{aliases[a.id] ?? a.name}</span>
@@ -151,16 +151,24 @@ export function AgentPalette() {
                     {a.childCount > 0 && <span className="shrink-0 rounded-full bg-chip px-1.5 text-[10.5px] font-semibold text-ink-muted">{a.childCount} sub</span>}
                   </div>
                   <div className="truncate text-[11.5px] text-ink-faint">
-                    <span className="font-semibold" style={{ color: STATUS_COLOR[a.status] }}>{STATUS_LABEL[a.status]}</span>
+                    {a.todo ? (
+                      <span className="font-semibold text-[#9a5a00]">{a.todo.open ? `${a.todo.open} open` : a.todo.done ? 'All done' : 'Empty'}</span>
+                    ) : (
+                      <span className="font-semibold" style={{ color: STATUS_COLOR[a.status] }}>{STATUS_LABEL[a.status]}</span>
+                    )}
                     {' · '}{a.attentionDetail ?? a.lastAction ?? a.task ?? '—'}
                   </div>
                 </div>
                 <div className="min-w-0 text-[11.5px]">
-                  <div className="truncate font-semibold text-ink-muted">{wsName.get(a.workspaceId) ?? a.workspaceId}</div>
-                  <div className="truncate text-ink-faint">{a.runtime}{a.model ? ` · ${a.model}` : ''}</div>
+                  <div className="truncate font-semibold text-ink-muted">{a.todo ? 'To-do list' : wsName.get(a.workspaceId) ?? a.workspaceId}</div>
+                  <div className="truncate text-ink-faint">{a.todo ? `${a.todo.done} of ${a.todo.open + a.todo.done} done` : `${a.runtime}${a.model ? ` · ${a.model}` : ''}`}</div>
                 </div>
-                <div className="text-[11px] text-ink-faint tabular" title={a.contextTokens === null ? 'Context not exposed' : `${a.contextTokens} / ${a.contextMax ?? '?'} tokens`}>
-                  {a.contextTokens === null ? 'context n/a' : (
+                <div className="text-[11px] text-ink-faint tabular" title={a.todo ? undefined : a.contextTokens === null ? 'Context not exposed' : `${a.contextTokens} / ${a.contextMax ?? '?'} tokens`}>
+                  {a.todo ? (
+                    <div className="h-1.5 overflow-hidden rounded-full bg-sunk">
+                      {a.todo.open + a.todo.done > 0 && <div className="h-full rounded-full bg-st-completed" style={{ width: `${(a.todo.done / (a.todo.open + a.todo.done)) * 100}%` }} />}
+                    </div>
+                  ) : a.contextTokens === null ? 'context n/a' : (
                     <>
                       <div className="mb-1 h-1.5 overflow-hidden rounded-full bg-sunk">
                         {r >= 0 && <div className="h-full rounded-full" style={{ width: `${Math.min(100, r * 100)}%`, background: r >= 0.85 ? '#e0464e' : r >= 0.7 ? '#f0901d' : '#2f6fed' }} />}

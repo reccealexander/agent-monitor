@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { TodoItem, Workspace } from '../../../shared/types.ts';
+import { todoAgentId, type TodoItem, type Workspace } from '../../../shared/types.ts';
 import { now, useStore } from '../state/store.ts';
 import { api } from '../state/connection.ts';
 import { fmtAgo } from '../lib/format.ts';
-import { naturalColor, spriteDataUrl } from '../timeline/sprites.ts';
+import { spriteDataUrl } from '../timeline/sprites.ts';
+import { useSprite } from '../lib/sprite.ts';
 
 /** Tasks of one to-do workspace: open ones by position, completed ones newest first. */
 export function useTodoLists(workspaceId: string): { open: TodoItem[]; done: TodoItem[] } {
@@ -37,15 +38,55 @@ const patchTodo = (id: string, patch: Partial<Pick<TodoItem, 'text' | 'done' | '
 
 const removeTodo = (id: string) => optimistic((list) => list.filter((t) => t.id !== id), () => api.deleteTodo(id));
 
-/** Full-width view for an agent-less to-do workspace (replaces the timeline, scrubber and inspector). */
+/** Full-width view for a to-do list (replaces the timeline, scrubber and inspector). */
 export function TodoView({ ws }: { ws: Workspace }) {
   const { open, done } = useTodoLists(ws.id);
+  const sprite = useSprite(todoAgentId(ws.id), 'notepad');
+  const clearDone = () => optimistic((list) => list.filter((t) => t.workspaceId !== ws.id || !t.done), () => api.clearDoneTodos(ws.id));
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-[58px] shrink-0 items-center gap-3 border-b border-line bg-page px-5">
+        <img src={spriteDataUrl(sprite, open.length === 0 && done.length > 0 ? 'cheer' : 'stand', 34)} width={34} height={34} alt="" className="h-[34px] w-[34px] shrink-0 object-contain" />
+        <div className="min-w-0 flex-1">
+          <div className="display truncate text-[16px] leading-tight text-ink">{ws.name}</div>
+          <div className="truncate text-[11px] text-ink-faint tabular">
+            {ws.description ? `${ws.description} · ` : ''}{open.length} open · {done.length} done · also shown as a lane on every timeline
+          </div>
+        </div>
+        {done.length > 0 && (
+          <button onClick={() => void clearDone()} className="shrink-0 rounded-full border border-line px-3 py-1 text-[12px] font-semibold text-ink-muted hover:bg-hover hover:text-ink">
+            Clear completed ({done.length})
+          </button>
+        )}
+      </header>
+
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-subtle">
+        <div className="mx-auto max-w-[680px] px-6 py-6">
+          <TodoTasks workspaceId={ws.id} autoFocus />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The task editor: add, check off, edit, delete and drag to reorder. Used by the
+ * full-page list view and by the inspector when a list lane is selected.
+ */
+export function TodoTasks({ workspaceId, autoFocus = false, compact = false }: { workspaceId: string; autoFocus?: boolean; compact?: boolean }) {
+  const { open, done } = useTodoLists(workspaceId);
   const [text, setText] = useState('');
-  const [showDone, setShowDone] = useState(true);
+  const [showDone, setShowDone] = useState(!compact);
   const [drag, setDrag] = useState<{ id: string; over: string | null; after: boolean } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const sprite = useSprite(todoAgentId(workspaceId), 'notepad');
   // Focus after mount effects, so a closing dialog restoring its own focus doesn't win.
-  useEffect(() => { const id = requestAnimationFrame(() => inputRef.current?.focus()); return () => cancelAnimationFrame(id); }, [ws.id]);
+  useEffect(() => {
+    if (!autoFocus) return;
+    const id = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(id);
+  }, [workspaceId, autoFocus]);
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +94,7 @@ export function TodoView({ ws }: { ws: Workspace }) {
     if (!value) return;
     setText('');
     try {
-      const t = await api.addTodo(ws.id, value);
+      const t = await api.addTodo(workspaceId, value);
       // The broadcast usually lands first; add it ourselves if not.
       const cur = useStore.getState().todos;
       if (!cur.some((x) => x.id === t.id)) useStore.setState({ todos: [...cur, t] });
@@ -63,8 +104,6 @@ export function TodoView({ ws }: { ws: Workspace }) {
     }
     inputRef.current?.focus();
   };
-
-  const clearDone = () => optimistic((list) => list.filter((t) => t.workspaceId !== ws.id || !t.done), () => api.clearDoneTodos(ws.id));
 
   /** Drop `id` before or after `targetId` by giving it a position between its new neighbours. */
   const move = (id: string, targetId: string, after: boolean) => {
@@ -82,70 +121,56 @@ export function TodoView({ ws }: { ws: Workspace }) {
   const allDone = open.length === 0 && done.length > 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-[58px] shrink-0 items-center gap-4 border-b border-line bg-page px-5">
-        <div className="min-w-0 flex-1">
-          <div className="display truncate text-[16px] leading-tight text-ink">{ws.name}</div>
-          <div className="truncate text-[11px] text-ink-faint tabular">
-            {ws.description ? `${ws.description} · ` : ''}{open.length} open · {done.length} done
-          </div>
+    <>
+      <form onSubmit={add} className={`flex items-center gap-2 rounded-2xl border border-line bg-white p-1.5 pl-4 shadow-soft focus-within:border-st-running ${compact ? 'mb-3' : 'mb-5'}`}>
+        <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden className="shrink-0 text-ink-faint"><path d="M7 2v10M2 7h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+        <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} maxLength={500}
+          placeholder="Add a task and press Enter" aria-label="New task"
+          className="min-w-0 flex-1 bg-transparent py-1.5 text-[14px] text-ink placeholder:text-ink-faint focus:outline-none" />
+        <button type="submit" disabled={!text.trim()} className="shrink-0 rounded-full bg-st-running px-4 py-1.5 text-[12.5px] font-bold text-white shadow-soft hover:brightness-110 disabled:bg-chip disabled:text-ink-faint disabled:shadow-none">
+          Add
+        </button>
+      </form>
+
+      {open.length === 0 && (
+        <div className={`flex flex-col items-center text-center ${compact ? 'py-4' : 'py-10'}`}>
+          <img src={spriteDataUrl(sprite, allDone ? 'cheer' : 'sleep', compact ? 52 : 72)} width={compact ? 52 : 72} height={compact ? 52 : 72} alt="" />
+          <div className="display mt-2 text-[15px] text-ink">{allDone ? 'All done!' : 'Nothing to do yet'}</div>
+          <div className="mt-0.5 text-[12.5px] text-ink-muted">{allDone ? 'Every task on this list is checked off.' : 'Tasks you add here are just for you; no agents involved.'}</div>
         </div>
-        {done.length > 0 && (
-          <button onClick={() => void clearDone()} className="shrink-0 rounded-full border border-line px-3 py-1 text-[12px] font-semibold text-ink-muted hover:bg-hover hover:text-ink">
-            Clear completed ({done.length})
+      )}
+
+      {open.length > 0 && (
+        <ul className="space-y-1.5" aria-label="Open tasks" onDragEnd={() => setDrag(null)}>
+          {open.map((t) => (
+            <TodoRow key={t.id} t={t}
+              dragging={drag?.id === t.id}
+              dropMark={drag && drag.over === t.id && drag.id !== t.id ? (drag.after ? 'after' : 'before') : null}
+              onDragStart={() => setDrag({ id: t.id, over: null, after: false })}
+              onDragOver={(after) => setDrag((d) => (d ? { ...d, over: t.id, after } : d))}
+              onDrop={() => { if (drag) move(drag.id, t.id, drag.after); setDrag(null); }}
+            />
+          ))}
+        </ul>
+      )}
+
+      {done.length > 0 && (
+        <section className={compact ? 'mt-4' : 'mt-6'} aria-label="Completed tasks">
+          <button onClick={() => setShowDone(!showDone)} aria-expanded={showDone}
+            className="mb-1.5 flex items-center gap-1.5 px-1 text-[11.5px] font-bold text-ink-muted hover:text-ink">
+            <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden className={`transition-transform ${showDone ? 'rotate-90' : ''}`}><path d="M3 1.5L7 5l-4 3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            Completed · {done.length}
           </button>
-        )}
-      </header>
-
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto bg-subtle">
-        <div className="mx-auto max-w-[680px] px-6 py-6">
-          <form onSubmit={add} className="mb-5 flex items-center gap-2 rounded-2xl border border-line bg-white p-1.5 pl-4 shadow-soft focus-within:border-st-running">
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden className="shrink-0 text-ink-faint"><path d="M7 2v10M2 7h10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-            <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)} maxLength={500}
-              placeholder="Add a task and press Enter" aria-label="New task"
-              className="min-w-0 flex-1 bg-transparent py-1.5 text-[14px] text-ink placeholder:text-ink-faint focus:outline-none" />
-            <button type="submit" disabled={!text.trim()} className="shrink-0 rounded-full bg-st-running px-4 py-1.5 text-[12.5px] font-bold text-white shadow-soft hover:brightness-110 disabled:bg-chip disabled:text-ink-faint disabled:shadow-none">
-              Add
-            </button>
-          </form>
-
-          {open.length === 0 && (
-            <div className="flex flex-col items-center py-10 text-center">
-              <img src={spriteDataUrl({ kind: 'chick', color: naturalColor('chick')! }, allDone ? 'cheer' : 'sleep', 72)} width={72} height={72} alt="" />
-              <div className="display mt-2 text-[15px] text-ink">{allDone ? 'All done!' : 'Nothing to do yet'}</div>
-              <div className="mt-0.5 text-[12.5px] text-ink-muted">{allDone ? 'Every task on this list is checked off.' : 'Tasks you add here are just for you; no agents involved.'}</div>
-            </div>
-          )}
-
-          {open.length > 0 && (
-            <ul className="space-y-1.5" aria-label="Open tasks" onDragEnd={() => setDrag(null)}>
-              {open.map((t) => (
-                <TodoRow key={t.id} t={t}
-                  dragging={drag?.id === t.id}
-                  dropMark={drag && drag.over === t.id && drag.id !== t.id ? (drag.after ? 'after' : 'before') : null}
-                  onDragStart={() => setDrag({ id: t.id, over: null, after: false })}
-                  onDragOver={(after) => setDrag((d) => (d ? { ...d, over: t.id, after } : d))}
-                  onDrop={() => { if (drag) move(drag.id, t.id, drag.after); setDrag(null); }}
-                />
-              ))}
-            </ul>
-          )}
-
-          {done.length > 0 && (
-            <section className="mt-6" aria-label="Completed tasks">
-              <button onClick={() => setShowDone(!showDone)} aria-expanded={showDone}
-                className="mb-1.5 flex items-center gap-1.5 px-1 text-[11.5px] font-bold text-ink-muted hover:text-ink">
-                <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden className={`transition-transform ${showDone ? 'rotate-90' : ''}`}><path d="M3 1.5L7 5l-4 3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                Completed · {done.length}
-              </button>
-              {showDone && <ul className="space-y-1.5">{done.map((t) => <TodoRow key={t.id} t={t} />)}</ul>}
-            </section>
-          )}
-        </div>
-      </div>
-    </div>
+          {showDone && <ul className="space-y-1.5">{done.map((t) => <TodoRow key={t.id} t={t} />)}</ul>}
+        </section>
+      )}
+    </>
   );
 }
+
+/** Clear a list's completed tasks (optimistic). */
+export const clearDoneTodos = (workspaceId: string) =>
+  optimistic((list) => list.filter((t) => t.workspaceId !== workspaceId || !t.done), () => api.clearDoneTodos(workspaceId));
 
 function TodoRow({ t, dragging, dropMark, onDragStart, onDragOver, onDrop }: {
   t: TodoItem;

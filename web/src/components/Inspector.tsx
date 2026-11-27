@@ -10,12 +10,13 @@ import { nameOf, renameAgent, setAgentArchived } from '../lib/names.ts';
 import { EyeIcon } from '../timeline/Timeline.tsx';
 import { api } from '../state/connection.ts';
 import {
-  STATUS_COLOR, STATUS_LABEL, PROVENANCE_HELP, PROVENANCE_LABEL, contextRatio, contextTone, fmtAgo, fmtClock, fmtDateTime,
+  STATUS_COLOR, todoCounts, STATUS_LABEL, PROVENANCE_HELP, PROVENANCE_LABEL, contextRatio, contextTone, fmtAgo, fmtClock, fmtDateTime,
   fmtDuration, fmtInt, fmtTokens, fmtUsd, statusDetail,
 } from '../lib/format.ts';
 import { spriteDataUrl } from '../timeline/sprites.ts';
 import { useSprite } from '../lib/sprite.ts';
 import { AgentSpritePicker } from './SpritePicker.tsx';
+import { TodoTasks, clearDoneTodos } from './TodoView.tsx';
 import { CollapseButton, INSPECTOR_LIMITS, ResizeHandle, fitLimits } from './ResizeHandle.tsx';
 import { activeRenderer, scrubTo } from '../timeline/Timeline.tsx';
 
@@ -106,6 +107,7 @@ function Shortcuts() {
     ['+ −', 'Zoom'], ['F', 'Fit history'], ['L', 'Return to live'], ['Esc', 'Clear selection'],
     ['Wheel', 'Scroll lanes'], ['Shift / trackpad', 'Pan'], ['Pinch / ⌘ wheel', 'Zoom'],
     ['[  ]', 'Minimize / expand sidebar, inspector'], ['Drag edges', 'Resize panels'],
+    ['Drag a lane', 'Reorder lanes'], ['⌥↑ ⌥↓', 'Move the selected lane'],
   ];
   return (
     <div className="mt-6">
@@ -143,6 +145,7 @@ function AgentDetail({ a, state, selectedEvent }: { a: AgentState; state: Projec
   const t = cursor ?? now();
   const adapter = adapters.find((x) => x.runtime === a.runtime);
   const simulated = a.runtime === 'simulator';
+  const isList = a.runtime === 'todo';
   const sprite = useSprite(a.id, a.sprite);
   const avatar = spriteDataUrl(sprite, a.status === 'failed' ? 'fail' : a.status === 'completed' ? 'cheer' : a.status === 'waiting_approval' ? 'raise' : 'stand', 52);
   const [picking, setPicking] = useState(false);
@@ -170,7 +173,7 @@ function AgentDetail({ a, state, selectedEvent }: { a: AgentState; state: Projec
               <span className="text-ink-faint">· {fmtDuration(t - a.statusSince)}</span>
             </div>
             <div className="mt-0.5 truncate text-[11.5px] text-ink-faint">
-              {adapter?.displayName ?? a.runtime}{a.model ? ` · ${a.model}` : ' · model not reported'}{a.role ? ` · ${a.role}` : ''}
+              {isList ? 'To-do list' : <>{adapter?.displayName ?? a.runtime}{a.model ? ` · ${a.model}` : ' · model not reported'}{a.role ? ` · ${a.role}` : ''}</>}
             </div>
           </div>
           <div className="flex shrink-0 items-start gap-0.5 self-start">
@@ -183,9 +186,10 @@ function AgentDetail({ a, state, selectedEvent }: { a: AgentState; state: Projec
         {simulated && <Banner tone="info">Simulated agent. Every number here is synthetic demo data.</Banner>}
         {a.placeholder && <Banner tone="info">Known only from its parent's spawn record; this agent's own events have not been observed.</Banner>}
         {cursor !== null && <Banner tone="history">Showing reconstructed state at {fmtDateTime(cursor)}.</Banner>}
-        <WorkspaceLine a={a} />
+        {!isList && <WorkspaceLine a={a} />}
         <div className="mt-3 flex flex-wrap gap-2">
-          {!simulated && <AgentPaseoButton a={a} rootId={rootOf(state, a)} />}
+          {isList && <button className={pill} onClick={() => useStore.getState().setActiveWs(a.workspaceId)} title="Open this list full-page">Open list</button>}
+          {!simulated && !isList && <AgentPaseoButton a={a} rootId={rootOf(state, a)} />}
           <VisibilityActions a={a} />
         </div>
         {parent && (
@@ -196,6 +200,7 @@ function AgentDetail({ a, state, selectedEvent }: { a: AgentState; state: Projec
         )}
       </div>
 
+      {isList ? <ListTasks a={a} live={cursor === null} /> : <>
       <Section title="Current task">
         <p className="line-clamp-4 text-[12.5px] text-ink" title={a.task ?? undefined}>{a.task ?? <span className="text-ink-faint">Not reported by the runtime</span>}</p>
         {a.lastAction && (
@@ -229,11 +234,12 @@ function AgentDetail({ a, state, selectedEvent }: { a: AgentState; state: Projec
       )}
       <ToolsSection a={a} t={t} />
       <Artifacts a={a} />
+      </>}
       {ev && <EventDetail e={ev} />}
       <EventLog a={a} state={state} selected={selectedEvent} />
       <Section title="Identifiers">
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px]">
-          <dt className="text-ink-faint">Agent</dt><dd className="truncate text-ink-muted" title={a.id}>{a.id}</dd>
+          <dt className="text-ink-faint">{isList ? 'Lane' : 'Agent'}</dt><dd className="truncate text-ink-muted" title={a.id}>{a.id}</dd>
           {a.cwd && <><dt className="text-ink-faint">Directory</dt><dd className="truncate text-ink-muted" title={a.cwd}>{a.cwd}</dd></>}
           <dt className="text-ink-faint">Started</dt><dd className="text-ink-muted">{fmtDateTime(a.startedAt)}</dd>
           {a.endedAt && <><dt className="text-ink-faint">Ended</dt><dd className="text-ink-muted">{fmtDateTime(a.endedAt)} ({fmtDuration(a.endedAt - a.startedAt)})</dd></>}
@@ -241,6 +247,39 @@ function AgentDetail({ a, state, selectedEvent }: { a: AgentState; state: Projec
         </dl>
       </Section>
     </div>
+  );
+}
+
+/** Tasks of a list lane: the live editor, or a read-only snapshot when viewing history. */
+function ListTasks({ a, live }: { a: AgentState; live: boolean }) {
+  const items = a.todo?.items ?? [];
+  const counts = todoCounts(items);
+  const liveDone = useStore((s) => s.todos.filter((x) => x.workspaceId === a.workspaceId && x.done).length);
+  if (live) {
+    return (
+      <Section title="Tasks" right={liveDone > 0 ? (
+        <button className="text-[11.5px] font-semibold text-ink-muted hover:text-ink" onClick={() => void clearDoneTodos(a.workspaceId)}>Clear completed ({liveDone})</button>
+      ) : undefined}>
+        <TodoTasks workspaceId={a.workspaceId} compact />
+      </Section>
+    );
+  }
+  const open = items.filter((x) => !x.done).sort((x, y) => x.position - y.position);
+  const done = items.filter((x) => x.done).sort((x, y) => (y.completedAt ?? 0) - (x.completedAt ?? 0));
+  return (
+    <Section title={`Tasks at this moment · ${counts.text}`}>
+      {items.length === 0 ? <p className="text-[12.5px] text-ink-faint">The list was empty.</p> : (
+        <ul className="space-y-1">
+          {[...open, ...done].map((x) => (
+            <li key={x.id} className="flex items-center gap-2 text-[12.5px]">
+              <span className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border-2 ${x.done ? 'border-st-completed bg-st-completed' : 'border-line-strong'}`} aria-hidden />
+              <span className={x.done ? 'text-ink-faint line-through' : 'text-ink'}>{x.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[11.5px] text-ink-faint">Return to live to edit tasks.</p>
+    </Section>
   );
 }
 
@@ -259,7 +298,7 @@ function NameHeader({ a }: { a: AgentState }) {
           </button>
         )}
       </div>
-      {editing && paseo && (
+      {editing && paseo && a.runtime !== 'todo' && (
         <label className="mt-1 flex items-center gap-1.5 text-[11.5px] text-ink-muted" onMouseDown={(e) => e.preventDefault()}>
           <input type="checkbox" checked={sync} onChange={(e) => useStore.getState().setSettings({ syncRenameToPaseo: e.target.checked })} />
           Also rename in Paseo{a.parentId ? ' (top-level sessions only)' : ''}
@@ -281,7 +320,8 @@ const pill = 'inline-flex items-center gap-1.5 rounded-full border border-line b
 function VisibilityActions({ a }: { a: AgentState }) {
   const hidden = useStore((s) => !!s.hiddenAgents[a.id]);
   const archived = useStore((s) => !!s.archivedAgents[a.id]);
-  const paseoOk = useStore((s) => !!s.paseo?.available) && a.runtime !== 'simulator' && !a.parentId;
+  const isList = a.runtime === 'todo';
+  const paseoOk = useStore((s) => !!s.paseo?.available) && a.runtime !== 'simulator' && !isList && !a.parentId;
   const [confirming, setConfirming] = useState(false);
   const [alsoPaseo, setAlsoPaseo] = useState(false);
   useEffect(() => { setConfirming(false); setAlsoPaseo(false); }, [a.id]);
@@ -298,7 +338,9 @@ function VisibilityActions({ a }: { a: AgentState }) {
       ) : (
         <div className="w-full rounded-xl border border-line bg-subtle p-2.5 text-[12px]">
           <div className="mb-1.5 text-ink">Archive {nameOf(a)}{a.childIds.length ? ' and hide its subagents' : ''}?</div>
-          <div className="mb-2 text-[11.5px] text-ink-muted">It stays recorded and can be unarchived any time. The agent itself keeps running if it is running.</div>
+          <div className="mb-2 text-[11.5px] text-ink-muted">{isList
+            ? 'Its lane leaves the timelines, search and counts. The list and its tasks stay in the sidebar, and you can unarchive it any time.'
+            : 'It stays recorded and can be unarchived any time. The agent itself keeps running if it is running.'}</div>
           {paseoOk && (
             <label className="mb-2 flex items-start gap-1.5 text-[11.5px] text-ink-muted">
               <input type="checkbox" className="mt-0.5" checked={alsoPaseo} onChange={(e) => setAlsoPaseo(e.target.checked)} />

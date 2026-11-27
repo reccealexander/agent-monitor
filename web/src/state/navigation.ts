@@ -13,7 +13,16 @@ const ATTENTION: ReadonlySet<AgentStatus> = new Set(['waiting_approval', 'blocke
 export async function focusAgent(agentId: string, workspaceId: string): Promise<void> {
   const st = useStore.getState();
   const inAll = st.activeWs === ALL_WS;
-  if (!inAll && st.activeWs !== workspaceId) st.setActiveWs(workspaceId);
+  // A to-do list lane runs on every agent timeline: stay in the current view and show lists.
+  const activeIsList = st.workspaces.some((w) => w.id === st.activeWs && w.kind === 'todo');
+  if (agentId.startsWith('todo:') && st.activeWs && !activeIsList) {
+    if (!st.settings.showLists) st.setSettings({ showLists: true });
+    workspaceId = st.activeWs;
+  } else if (agentId.startsWith('todo:') && activeIsList) {
+    if (st.activeWs !== workspaceId) st.setActiveWs(workspaceId);
+    return;
+  }
+  if (!inAll && useStore.getState().activeWs !== workspaceId) st.setActiveWs(workspaceId);
   await loadWorkspace(inAll ? ALL_WS : workspaceId);
 
   const state = displayedState();
@@ -28,7 +37,7 @@ export async function focusAgent(agentId: string, workspaceId: string): Promise<
   while (cur.parentId && state.agents.get(cur.parentId)) { chain.push(cur.parentId); cur = state.agents.get(cur.parentId)!; }
   const s = useStore.getState().settings;
   const patch: Partial<typeof s> = {};
-  if (inAll && s.allWorkspace !== 'all' && s.allWorkspace !== a.workspaceId) patch.allWorkspace = 'all';
+  if (inAll && s.allWorkspace !== 'all' && s.allWorkspace !== a.workspaceId && a.runtime !== 'todo') patch.allWorkspace = 'all';
   if (inAll && s.allRuntime !== 'all' && s.allRuntime !== cur.runtime) patch.allRuntime = 'all';
   if (s.laneFilter === 'active' || (s.laneFilter === 'attention' && !ATTENTION.has(a.status))) patch.laneFilter = 'all';
   // A deliberately chosen agent must be visible: unhide it, and show archived agents if it is archived.

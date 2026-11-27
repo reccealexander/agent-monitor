@@ -12,9 +12,21 @@ export function useAgentName(a: { id: string; name: string }): string {
 }
 
 /** Set (or clear, with null/empty) a nickname. Optimistic; reports the Paseo sync outcome. */
-export async function renameAgent(a: { id: string; name: string; parentId: string | null }, next: string | null): Promise<boolean> {
+export async function renameAgent(a: { id: string; name: string; parentId: string | null; runtime?: string; workspaceId?: string }, next: string | null): Promise<boolean> {
   const st = useStore.getState();
   const name = (next ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  // A list's name is its workspace name, so renaming the lane renames the list everywhere.
+  if (a.runtime === 'todo' && a.workspaceId) {
+    if (!name || name === a.name) return true;
+    try {
+      await api.updateWorkspace(a.workspaceId, { name });
+      st.showToast('List renamed');
+      return true;
+    } catch (err) {
+      st.showToast(`Could not rename: ${(err as Error).message}`, 'error');
+      return false;
+    }
+  }
   const prev = st.aliases[a.id];
   if ((name || null) === (prev ?? null) || (name && name === a.name && !prev)) return true;
   const aliases = { ...st.aliases };

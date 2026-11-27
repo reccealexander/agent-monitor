@@ -9,7 +9,7 @@ import type { WebSocket } from 'ws';
 import type {
   AdapterInfo, AgentEvent, AgentIndexEntry, ControlRequest, ControlResult, ServerMessage, TodoItem, Workspace, WorkspaceKind, WorkspaceSummary,
 } from '../shared/types.ts';
-import { AGENT_EVENT_TYPES } from '../shared/types.ts';
+import { AGENT_EVENT_TYPES, TODO_RUNTIME, todoAgentId, type TodoSnapshot, type TodoUpdatedPayload } from '../shared/types.ts';
 import { EventLog, applyEvent, createState, project, summarizeWorkspace } from '../shared/projection.ts';
 import type { ProjectedState, SpriteChoice } from '../shared/types.ts';
 import type { EventStore } from './store.ts';
@@ -58,6 +58,11 @@ export function cleanTodoText(text: string): string {
 const ALIAS_PREFIX = 'alias:name:';
 const SPRITE_PREFIX = 'sprite:agent:';
 const ARCHIVED_PREFIX = 'archived:agent:';
+const LANE_ORDER_KEY = 'lane:order';
+const MAX_LANE_ORDER = 5000;
+
+const snapshot = (t: TodoItem): TodoSnapshot => ({ id: t.id, text: t.text, done: t.done, position: t.position, createdAt: t.createdAt, completedAt: t.completedAt });
+const clip = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 interface WsProjection { log: EventLog; state: ProjectedState; dirty: boolean; needsRebuild: boolean }
 
@@ -72,7 +77,79 @@ export class Hub {
 
   constructor(readonly store: EventStore, private log: (m: string) => void = console.log) {
     for (const w of store.listWorkspaces()) this.loadProjection(w.id);
+    this.syncTodoLanes();
     this.summaryTimer = setInterval(() => this.broadcastSummaries(false), 1000);
+  }
+
+  // -- to-do list lanes -----------------------------------------------------
+  //
+  // The `todos` table stays the source of truth for tasks. Every change is also
+  // written to the event history as a lane (agent `todo:<list id>`, runtime
+  // "todo"), so lists sit next to agents on the timeline with the same features:
+  // history scrubbing, bubbles, search, hide/archive, sprites and ordering.
+
+  /** Last timestamp used per list, so a list's changes never share a millisecond (their order is their history). */
+  private lastTodoAt = new Map<string, number>();
+
+  private todoEvent(workspaceId: string, type: AgentEvent['type'], summary: string | undefined, payload: Record<string, unknown>, opts: { id?: string; at?: number } = {}): AgentEvent {
+    const prev = this.lastTodoAt.get(workspaceId) ?? this.projections.get(workspaceId)?.state.agents.get(todoAgentId(workspaceId))?.lastEventAt ?? 0;
+    const at = Math.max(opts.at ?? Date.now(), prev + 1);
+    this.lastTodoAt.set(workspaceId, at);
+    return {
+      id: opts.id ?? `todo:${workspaceId}:${crypto.randomUUID()}`,
+      workspaceId, agentId: todoAgentId(workspaceId), type, runtime: TODO_RUNTIME,
+      timestamp: new Date(at).toISOString(),
+      ...(summary ? { summary } : {}), payload,
+    };
+  }
+
+  private listStarted(w: Workspace, at?: number, rename = false): AgentEvent {
+    return this.todoEvent(w.id, 'agent_started', rename ? `Renamed to “${clip(w.name)}”` : `List created: ${clip(w.name)}`,
+      { name: w.name, role: 'To-do list', sprite: 'notepad' },
+      rename ? { at } : { id: `todo:${w.id}:started`, at });
+  }
+
+  private emitTodo(workspaceId: string, payload: TodoUpdatedPayload, summary?: string): void {
+    this.ingest([this.todoEvent(workspaceId, 'todo_updated', summary, payload as unknown as Record<string, unknown>)]);
+  }
+
+  /** Give lists that predate list lanes (or were restored) a lane with their current tasks. */
+  private syncTodoLanes(): void {
+    const tasks = this.store.listTodos();
+    for (const w of this.store.listWorkspaces()) {
+      if (w.kind !== 'todo') continue;
+      const p = this.loadProjection(w.id);
+      if (p.state.agents.has(todoAgentId(w.id))) continue;
+      const created = Date.parse(w.createdAt) || Date.now();
+      // Replay in time order so timestamps stay true (todoEvent keeps them strictly increasing).
+      const steps: { at: number; make: (at: number) => AgentEvent }[] = [{ at: created, make: (at) => this.listStarted(w, at) }];
+      for (const t of tasks.filter((x) => x.workspaceId === w.id)) {
+        steps.push({ at: Math.max(created, t.createdAt), make: (at) => this.todoEvent(w.id, 'todo_updated', `Added: ${clip(t.text)}`,
+          { op: 'add', task: { ...snapshot(t), done: false, completedAt: null } }, { id: `todo:${w.id}:seed:${t.id}`, at }) });
+        if (t.done) {
+          steps.push({ at: Math.max(created, t.completedAt ?? t.createdAt), make: (at) => this.todoEvent(w.id, 'todo_updated', `Done: ${clip(t.text)}`,
+            { op: 'done', task: snapshot(t) }, { id: `todo:${w.id}:seed:${t.id}:done`, at }) });
+        }
+      }
+      const events = steps.sort((x, y) => x.at - y.at).map((st) => st.make(st.at));
+      this.ingest(events);
+    }
+  }
+
+  // -- lane order -----------------------------------------------------------
+
+  /** User-chosen top-to-bottom order of lanes (agent and list ids), shared by every view. */
+  laneOrder(): string[] {
+    try { const v = JSON.parse(this.store.getKv(LANE_ORDER_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; }
+    catch { return []; }
+  }
+
+  setLaneOrder(ids: string[]): string[] {
+    const clean = [...new Set(ids.filter((x) => typeof x === 'string' && x.length > 0 && x.length <= 300))].slice(0, MAX_LANE_ORDER);
+    if (clean.length) this.store.setKv(LANE_ORDER_KEY, JSON.stringify(clean));
+    else this.store.deleteKv(LANE_ORDER_KEY);
+    this.broadcast({ type: 'lane_order', ids: clean });
+    return clean;
   }
 
   // -- workspaces -----------------------------------------------------------
@@ -133,6 +210,7 @@ export class Hub {
     });
     this.loadProjection(w.id);
     this.broadcastWorkspaces();
+    if (todo) this.ingest([this.listStarted(w)]);
     return w;
   }
 
@@ -147,6 +225,7 @@ export class Hub {
       archived: patch.archived !== undefined ? !!patch.archived : w.archived,
     });
     this.broadcastWorkspaces();
+    if (next.kind === 'todo' && next.name !== w.name) this.ingest([this.listStarted(next, undefined, true)]);
     return next;
   }
 
@@ -228,6 +307,7 @@ export class Hub {
     };
     this.store.saveTodo(t);
     this.broadcastTodos();
+    this.emitTodo(workspaceId, { op: 'add', task: snapshot(t) }, `Added: ${clip(t.text)}`);
     return t;
   }
 
@@ -247,18 +327,30 @@ export class Hub {
     if (patch.position !== undefined && Number.isFinite(patch.position)) next.position = patch.position;
     this.store.saveTodo(next);
     this.broadcastTodos();
+    // One history entry per change, named after its most visible effect.
+    if (next.done !== t.done) this.emitTodo(t.workspaceId, { op: next.done ? 'done' : 'reopen', task: snapshot(next) }, `${next.done ? 'Done' : 'Reopened'}: ${clip(next.text)}`);
+    else if (next.text !== t.text) this.emitTodo(t.workspaceId, { op: 'edit', task: snapshot(next) }, `Edited: ${clip(next.text)}`);
+    else if (next.position !== t.position) this.emitTodo(t.workspaceId, { op: 'move', task: snapshot(next) });
     return next;
   }
 
   deleteTodo(id: string): boolean {
+    const t = this.store.getTodo(id);
     const ok = this.store.deleteTodo(id);
-    if (ok) this.broadcastTodos();
+    if (ok) {
+      this.broadcastTodos();
+      if (t) this.emitTodo(t.workspaceId, { op: 'remove', task: snapshot(t) }, `Removed: ${clip(t.text)}`);
+    }
     return ok;
   }
 
   clearDoneTodos(workspaceId: string): number {
+    const removedIds = this.store.listTodos().filter((t) => t.workspaceId === workspaceId && t.done).map((t) => t.id);
     const n = this.store.deleteDoneTodos(workspaceId);
-    if (n) this.broadcastTodos();
+    if (n) {
+      this.broadcastTodos();
+      this.emitTodo(workspaceId, { op: 'clear', removedIds }, `Cleared ${n} completed`);
+    }
     return n;
   }
 
@@ -320,6 +412,7 @@ export class Hub {
           statusSince: a.statusSince, lastEventAt: a.lastEventAt, contextTokens: a.tokens.contextTokens, contextMax: a.tokens.contextMax,
           childCount: a.childIds.length, lastAction: a.lastAction?.summary ?? null,
           attentionDetail: a.pendingApproval?.description ?? a.blockedReason ?? (a.status === 'failed' ? a.errors.at(-1)?.message ?? null : null),
+          ...(a.todo ? { todo: { open: a.todo.items.filter((x) => !x.done).length, done: a.todo.items.filter((x) => x.done).length } } : {}),
         });
       }
     }
@@ -396,6 +489,7 @@ export class Hub {
     this.send(ws, { type: 'aliases', aliases: this.aliases() });
     this.send(ws, { type: 'archived_agents', ids: [...this.archivedAgents()] });
     this.send(ws, { type: 'sprites', sprites: this.spriteChoices() });
+    this.send(ws, { type: 'lane_order', ids: this.laneOrder() });
     this.send(ws, { type: 'todos', todos: this.todos() });
     ws.on('close', () => this.clients.delete(ws));
     ws.on('message', (data) => {

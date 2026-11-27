@@ -4,7 +4,7 @@ import type { AgentState } from '../../../shared/types.ts';
 import { TERMINAL_STATUSES } from '../../../shared/types.ts';
 import { TimelineRenderer, LANE_H, RULER_H, type HoverInfo } from './TimelineRenderer.ts';
 import { ALL_WS, displayedState, now, useStore, wsData, DEFAULT_MS_PER_PX } from '../state/store.ts';
-import { STATUS_COLOR, STATUS_LABEL, fmtAgo, fmtClock, contextRatio, contextTone, fmtInt, fmtTokens, PROVENANCE_LABEL, statusDetail } from '../lib/format.ts';
+import { STATUS_COLOR, STATUS_LABEL, fmtAgo, fmtClock, todoCounts, contextRatio, contextTone, fmtInt, fmtTokens, PROVENANCE_LABEL, statusDetail } from '../lib/format.ts';
 import { spriteDataUrl } from './sprites.ts';
 import { useSprite } from '../lib/sprite.ts';
 import { ResizeHandle, fitLimits } from '../components/ResizeHandle.tsx';
@@ -12,6 +12,7 @@ import { openAgentInPaseoFromSprite } from '../components/Paseo.tsx';
 import { EditableName } from '../components/EditableName.tsx';
 import { nameOf } from '../lib/names.ts';
 import { latestAgentMessage } from '../lib/messages.ts';
+import { areSiblings, dropLane } from '../lib/laneOrder.ts';
 import { eventTime, type DescendantStats } from '../../../shared/projection.ts';
 
 export let activeRenderer: TimelineRenderer | null = null;
@@ -232,6 +233,9 @@ export function Timeline() {
   const visibleRows = rows.slice(first, first + visibleCount);
   const desc = renderer?.descendants;
   const empty = !state || rows.length === 0;
+  const [laneDrag, setLaneDrag] = useState<{ id: string; over: string | null; after: boolean } | null>(null);
+  const listCount = state ? [...state.agents.values()].filter((a) => a.runtime === 'todo').length : 0;
+  const agentCount = state ? state.agents.size - listCount : 0;
 
   return (
     <div className={`flex min-h-0 flex-1 ${reduced ? 'reduced-motion' : ''}`}>
@@ -241,16 +245,28 @@ export function Timeline() {
           onChange={(n) => { if (n.width !== undefined) useStore.getState().setSettings({ laneHeaderW: n.width }); }} />
         <div className="absolute inset-0 overflow-hidden">
         <div className="flex items-center justify-between gap-2 border-b border-line px-3 text-[11px] text-ink-faint" style={{ height: RULER_H }}>
-          <span className="truncate">{rows.length} lane{rows.length === 1 ? '' : 's'}{state ? ` · ${state.agents.size} agents` : ''}</span>
-          <ExpandAll />
+          <span className="truncate">{rows.length} lane{rows.length === 1 ? '' : 's'}{state ? ` · ${agentCount} agents` : ''}</span>
+          <span className="flex shrink-0 items-center gap-2">
+            <ListsToggle count={listCount} />
+            <ExpandAll />
+          </span>
         </div>
         <VisibilityBar />
-        <div className="absolute left-0 right-0" style={{ top: RULER_H, transform: `translateY(${first * LANE_H - scrollY}px)` }}>
+        <div className="absolute left-0 right-0" style={{ top: RULER_H, transform: `translateY(${first * LANE_H - scrollY}px)` }}
+          onDragEnd={() => setLaneDrag(null)}>
           {visibleRows.map((row) => {
             const a = state?.agents.get(row.agentId);
             if (!a) return <div key={row.agentId} style={{ height: LANE_H }} />;
+            const canDrop = !!laneDrag && laneDrag.id !== a.id && areSiblings(rows, laneDrag.id, a.id);
             return <LaneHeader key={row.agentId} a={a} depth={row.depth} hasChildren={row.hasChildren} expanded={row.expanded} desc={desc?.get(a.id)} selected={selectedAgent === a.id}
-              wsLabel={wsNames && row.depth === 0 ? wsNames.get(a.workspaceId) ?? a.workspaceId : undefined} />;
+              wsLabel={wsNames && row.depth === 0 && a.runtime !== 'todo' ? wsNames.get(a.workspaceId) ?? a.workspaceId : undefined}
+              drag={{
+                dragging: laneDrag?.id === a.id,
+                dropMark: canDrop && laneDrag!.over === a.id ? (laneDrag!.after ? 'after' : 'before') : null,
+                onStart: () => setLaneDrag({ id: a.id, over: null, after: false }),
+                onOver: (after) => { if (laneDrag && laneDrag.id !== a.id && areSiblings(rows, laneDrag.id, a.id)) setLaneDrag({ ...laneDrag, over: a.id, after }); return canDrop; },
+                onDrop: () => { if (laneDrag && canDrop) dropLane(rows, laneDrag.id, a.id, laneDrag.after); setLaneDrag(null); },
+              }} />;
           })}
         </div>
         </div>
@@ -320,7 +336,17 @@ function EmptyTimeline() {
   );
 }
 
-function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel }: { a: AgentState; depth: number; hasChildren: boolean; expanded: boolean; desc?: DescendantStats; selected: boolean; wsLabel?: string }) {
+interface LaneDrag {
+  dragging: boolean;
+  dropMark: 'before' | 'after' | null;
+  onStart: () => void;
+  /** Returns whether this lane accepts the drop. */
+  onOver: (after: boolean) => boolean;
+  onDrop: () => void;
+}
+
+function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel, drag }: { a: AgentState; depth: number; hasChildren: boolean; expanded: boolean; desc?: DescendantStats; selected: boolean; wsLabel?: string; drag?: LaneDrag }) {
+  const isList = a.runtime === 'todo';
   const { toggleExpanded, select, setHidden } = useStore.getState();
   const [renaming, setRenaming] = useState(false);
   const hidden = useStore((s) => !!s.hiddenAgents[a.id]);
@@ -328,9 +354,10 @@ function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel }
   const ratio = contextRatio(a);
   const tone = contextTone(ratio);
   const t = now();
-  const stale = !TERMINAL_STATUSES.has(a.status) && a.status !== 'idle' && t - a.lastEventAt > 5 * 60_000;
+  const stale = !isList && !TERMINAL_STATUSES.has(a.status) && a.status !== 'idle' && t - a.lastEventAt > 5 * 60_000;
+  const tasks = isList ? todoCounts(a.todo?.items) : null;
   const sprite = useSprite(a.id, a.sprite);
-  const avatar = useMemo(() => spriteDataUrl(sprite, a.status === 'failed' ? 'fail' : 'stand', 26), [sprite, a.status]);
+  const avatar = useMemo(() => spriteDataUrl(sprite, a.status === 'failed' ? 'fail' : isList && a.status === 'completed' ? 'cheer' : 'stand', 26), [sprite, a.status, isList]);
   const tk = a.tokens;
   const ctxTitle = [
     `Current context: ${tk.contextTokens === null ? 'not exposed' : `${fmtInt(tk.contextTokens)} tokens`}${tk.contextSource ? ` (${PROVENANCE_LABEL[tk.contextSource]})` : ''}`,
@@ -345,10 +372,23 @@ function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel }
 
   return (
     <div
-      className={`group relative flex cursor-pointer flex-col justify-center gap-[3px] border-b border-line pr-3 ${selected ? 'bg-[#eef3ff]' : 'hover:bg-hover'} ${hidden || archived ? 'opacity-55' : ''}`}
+      className={`group relative flex cursor-pointer flex-col justify-center gap-[3px] border-b border-line pr-3 ${selected ? 'bg-[#eef3ff]' : 'hover:bg-hover'} ${hidden || archived ? 'opacity-55' : ''} ${drag?.dragging ? 'opacity-40' : ''}`}
       style={{ height: LANE_H, paddingLeft: 8 + depth * 14 }}
       onClick={() => select(a.id)}
+      draggable={!!drag && !renaming}
+      onDragStart={drag && ((e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', nameOf(a)); drag.onStart(); })}
+      onDragOver={drag && ((e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        if (drag.onOver(e.clientY > r.top + r.height / 2)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+      })}
+      onDrop={drag && ((e) => { e.preventDefault(); drag.onDrop(); })}
     >
+      {drag?.dropMark && <span className={`pointer-events-none absolute right-1 left-1 z-10 h-[3px] rounded-full bg-st-running ${drag.dropMark === 'before' ? '-top-[2px]' : '-bottom-[2px]'}`} />}
+      {drag && (
+        <span className="pointer-events-none absolute top-1/2 left-0.5 hidden -translate-y-1/2 text-ink-faint group-hover:block" aria-hidden title="Drag to reorder">
+          <svg width="6" height="12" viewBox="0 0 6 12" fill="currentColor"><circle cx="1.5" cy="1.5" r="1.1" /><circle cx="4.5" cy="1.5" r="1.1" /><circle cx="1.5" cy="6" r="1.1" /><circle cx="4.5" cy="6" r="1.1" /><circle cx="1.5" cy="10.5" r="1.1" /><circle cx="4.5" cy="10.5" r="1.1" /></svg>
+        </span>
+      )}
       {depth > 0 && <span className="absolute top-0 bottom-0 border-l border-line-strong" style={{ left: depth * 14 - 2 }} />}
       <div className="flex min-w-0 items-center gap-1.5">
         {hasChildren ? (
@@ -369,9 +409,10 @@ function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel }
             title={`${a.task ?? nameOf(a)}\nDouble-click to rename`} />
         </span>
         {archived && <span className="shrink-0 rounded-full bg-chip px-1.5 py-px text-[10px] font-semibold text-ink-muted">Archived</span>}
+        {isList && <span className="ml-auto shrink-0 rounded-full bg-[#fff4e3] px-2 py-px text-[10.5px] font-semibold text-[#9a5a00]" title="To-do list">List</span>}
         {wsLabel && <span className="ml-auto max-w-[96px] shrink-0 truncate rounded-full bg-chip px-2 py-px text-[10.5px] font-semibold text-ink-muted" title={`Workspace: ${wsLabel}`}>{wsLabel}</span>}
         <button
-          className={`${wsLabel ? '' : 'ml-auto'} shrink-0 rounded-md p-0.5 text-ink-faint hover:bg-chip hover:text-ink ${hidden ? '' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
+          className={`${wsLabel || isList ? '' : 'ml-auto'} shrink-0 rounded-md p-0.5 text-ink-faint hover:bg-chip hover:text-ink ${hidden ? '' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
           onClick={(e) => { e.stopPropagation(); setHidden(a.id, !hidden); }}
           title={hidden ? 'Show this agent in the lanes' : 'Hide this agent from the lanes (view only)'}
           aria-label={hidden ? `Show ${nameOf(a)}` : `Hide ${nameOf(a)}`}
@@ -391,6 +432,14 @@ function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel }
           </span>
         )}
       </div>
+      {tasks ? (
+        <div className="flex items-center gap-2 pl-[22px]" title={`${tasks.done} of ${tasks.open + tasks.done} tasks done`}>
+          <div className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-sunk">
+            {tasks.open + tasks.done > 0 && <div className="h-full rounded-full bg-st-completed" style={{ width: `${(tasks.done / (tasks.open + tasks.done)) * 100}%` }} />}
+          </div>
+          <span className="tabular shrink-0 text-[10.5px] text-ink-faint">{tasks.done}/{tasks.open + tasks.done} done</span>
+        </div>
+      ) : (
       <div className="flex items-center gap-2 pl-[22px]" title={ctxTitle}>
         <div className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-sunk">
           {ratio !== null && <div className="h-full rounded-full" style={{ width: `${Math.min(100, ratio * 100)}%`, background: barColor }} />}
@@ -399,7 +448,22 @@ function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel }
           {tk.contextTokens === null ? 'context n/a' : `${fmtTokens(tk.contextTokens)} / ${tk.contextMax ? fmtTokens(tk.contextMax) : '?'}${ratio !== null ? ` · ${(ratio * 100).toFixed(1)}%` : ''}`}
         </span>
       </div>
+      )}
     </div>
+  );
+}
+
+/** Show or hide to-do list lanes in every timeline. */
+function ListsToggle({ count }: { count: number }) {
+  const on = useStore((s) => s.settings.showLists);
+  const hasLists = useStore((s) => s.workspaces.some((w) => w.kind === 'todo' && !w.archived));
+  if (!hasLists) return null;
+  return (
+    <button onClick={() => useStore.getState().setSettings({ showLists: !on })} aria-pressed={on}
+      title={on ? 'Hide to-do list lanes' : 'Show to-do lists as lanes next to the agents'}
+      className={`rounded-full px-1.5 font-semibold ${on ? 'bg-[#fff4e3] text-[#9a5a00]' : 'text-ink-faint hover:text-ink'}`}>
+      Lists{on && count ? ` ${count}` : ''}
+    </button>
   );
 }
 

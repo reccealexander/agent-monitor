@@ -245,10 +245,10 @@ inspector, or the lane-name column. The timeline always keeps enough room.
 
 ## Sprites
 
-Every agent is drawn as a small character. There are 22 kinds: sixteen birds (owl,
+Every agent is drawn as a small character. There are 23 kinds: seventeen birds (owl,
 penguin, duck, parrot, toucan, flamingo, chick, robin, crow, blue jay, Bonelli's eagle,
-galah, American woodcock, little penguin, stubble quail, mute swan), three robots, and
-a cat, fox and frog. All share the same poses (walking, thinking, working, raising
+galah, American woodcock, little penguin, stubble quail, mute swan, black woodpecker),
+three robots, and a cat, fox and frog. All share the same poses (walking, thinking, working, raising
 a hand for approval, cheering, failing, sleeping).
 
 - **Default style** (top bar → **Sprites**): Birds, Robots, Animals, or a mix of all.
@@ -301,8 +301,40 @@ new-workspace dialog). Opening a list replaces the timeline and inspector with t
 - Lists and tasks are stored by the dashboard server, so every browser sees the same
   list. Lists can be renamed, archived and removed like other workspaces; removing a
   list deletes its tasks.
-- Lists have no working directory, so agent sessions are never grouped into them, and
-  they're left out of **All agents**, search filters and agent launching.
+- Lists have no working directory, so agent sessions are never grouped into them or
+  launched from them.
+
+### Lists as lanes, next to the agents
+
+Every list also appears as a **lane** on every timeline (each workspace and **All
+agents**), drawn by a notepad sprite. Lanes work the same way for lists as for agents:
+
+- The lane shows "3 open · 2 done" and a progress bar. Each change marks the track:
+  a blue dot when a task is added, a green check when one is done. A bubble names it
+  ("Done: Book flights"), and the sprite walks to it. A list whose tasks are all
+  checked cheers; an empty one dozes.
+- **Click** the lane to edit the list in the inspector: add, check off, edit, delete,
+  drag to reorder, and clear completed. **Open list** shows it full-page.
+- **History:** scrub back and the inspector shows the list as it was at that moment.
+- **Rename** (double-click the name), **hide**, **archive**, **sprite picker**, **⌘K
+  search** and the **hover card** (the latest change) all work for lists. Renaming a
+  lane renames the list. Double-clicking its sprite opens the list instead of Paseo.
+- Lists aren't counted as agents in the workspace or top-bar counts, and never appear
+  in **Needs attention**.
+- **Lists** in the lane-list header turns list lanes on or off for all views.
+
+How it works: the `todos` table remains the source of truth. Each change is also
+written to the event history as a `todo_updated` event on agent `todo:<list id>`
+(runtime `todo`). Lists that existed before this feature get their lane, with their
+current tasks, the next time the server starts.
+
+## Reordering lanes
+
+Drag any lane (agent or list) up or down by its name; a blue line shows where it will
+land. Lanes move among their siblings: top-level lanes with each other, and subagents
+within their parent. With a lane selected, **⌥↑ / ⌥↓** move it one step. The order is
+saved on the server, so the browser and the desktop app share it. New agents join
+below the lanes you've placed.
 
 ## Workspace housekeeping
 

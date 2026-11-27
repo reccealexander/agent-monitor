@@ -11,9 +11,9 @@ import type {
   AgentEvent, AgentState, AgentStatus, ProjectedState, SpawnGroup, TokenTelemetry, ToolInvocation,
   ContextUpdatedPayload, ContextCompactedPayload, ToolStartedPayload, ToolCompletedPayload,
   SubagentSpawnedPayload, AgentStartedPayload, ApprovalRequestedPayload, MessagePayload, ErrorPayload,
-  WorkspaceSummary, Provenance,
+  WorkspaceSummary, Provenance, TodoUpdatedPayload,
 } from './types.ts';
-import { TERMINAL_STATUSES } from './types.ts';
+import { TERMINAL_STATUSES, TODO_RUNTIME } from './types.ts';
 
 // ---------------------------------------------------------------------------
 // Ordering
@@ -206,6 +206,22 @@ function finish(a: AgentState, s: AgentStatus, t: number): void {
   a.activeToolIds = [];
 }
 
+/**
+ * A to-do list lane is never "running": open tasks → idle (waiting on you), every
+ * task checked → completed (the sprite cheers), and an empty list → idle.
+ */
+function todoStatus(a: AgentState, t: number): void {
+  const items = (a.todo ??= { items: [] }).items;
+  const open = items.filter((x) => !x.done).length;
+  a.activity = 'none';
+  if (open === 0 && items.length > 0) {
+    if (a.status !== 'completed') { setStatus(a, 'completed', t); a.endedAt = t; }
+  } else {
+    a.endedAt = null;
+    setStatus(a, 'idle', t);
+  }
+}
+
 const num = (v: unknown): number | null | undefined =>
   v === null ? null : typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 
@@ -227,7 +243,8 @@ export function applyEvent(state: ProjectedState, e: AgentEvent): void {
   if (t < a.startedAt) a.startedAt = t;
   const p = (e.payload ?? {}) as Record<string, unknown>;
 
-  if (e.type !== 'context_updated') {
+  // Pure telemetry and task reordering don't move the sprite.
+  if (e.type !== 'context_updated' && !(e.type === 'todo_updated' && p.op === 'move')) {
     a.lastMoveAt = Math.max(a.lastMoveAt, t);
     if (e.summary) a.lastAction = { summary: e.summary, at: t, eventId: e.id, type: e.type };
   }
@@ -244,6 +261,7 @@ export function applyEvent(state: ProjectedState, e: AgentEvent): void {
       if (sp.sprite) a.sprite = sp.sprite;
       if (sp.meta) a.meta = { ...a.meta, ...sp.meta };
       if (e.runtime) a.runtime = e.runtime;
+      if (a.runtime === TODO_RUNTIME) { todoStatus(a, t); break; }
       if (a.status === 'starting' || TERMINAL_STATUSES.has(a.status) || a.status === 'idle') {
         a.endedAt = null;
         setStatus(a, 'running', t);
@@ -396,6 +414,19 @@ export function applyEvent(state: ProjectedState, e: AgentEvent): void {
     case 'agent_completed':
       finish(a, 'completed', t);
       break;
+    case 'todo_updated': {
+      const tp = p as unknown as TodoUpdatedPayload;
+      const list = (a.todo ??= { items: [] });
+      a.placeholder = false;
+      if (tp.op === 'remove' && tp.task) list.items = list.items.filter((x) => x.id !== tp.task!.id);
+      else if (tp.op === 'clear') { const gone = new Set(tp.removedIds ?? []); list.items = list.items.filter((x) => !gone.has(x.id)); }
+      else if (tp.task && typeof tp.task.id === 'string') {
+        const i = list.items.findIndex((x) => x.id === tp.task!.id);
+        if (i >= 0) list.items[i] = { ...tp.task }; else list.items.push({ ...tp.task });
+      }
+      todoStatus(a, t);
+      break;
+    }
     case 'agent_cancelled':
       finish(a, 'cancelled', t);
       break;
@@ -421,8 +452,25 @@ const byStart = (state: ProjectedState) => (x: string, y: string) => {
 };
 
 /**
+ * Sibling order: lanes the user placed (in `order`) first, in their chosen order;
+ * the rest after them by creation time, so new agents join at the bottom.
+ */
+const byOrder = (state: ProjectedState, order?: ReadonlyMap<string, number>) => {
+  const start = byStart(state);
+  if (!order?.size) return start;
+  return (x: string, y: string) => {
+    const ix = order.get(x), iy = order.get(y);
+    if (ix !== undefined && iy !== undefined) return ix - iy;
+    if (ix !== undefined) return -1;
+    if (iy !== undefined) return 1;
+    return start(x, y);
+  };
+};
+
+/**
  * Flatten the delegation tree into visible lanes. Children appear directly
- * below their parent, ordered by creation time, only when the parent is expanded.
+ * below their parent, only when the parent is expanded. Siblings follow the
+ * user's order when given, otherwise creation time.
  */
 export function flattenLanes(
   state: ProjectedState,
@@ -430,9 +478,12 @@ export function flattenLanes(
   rootFilter?: (a: AgentState) => boolean,
   /** Applied at every depth; an excluded agent hides its whole subtree. */
   nodeFilter?: (a: AgentState) => boolean,
+  /** User-chosen lane order (agent id → rank), applied among siblings. */
+  order?: ReadonlyMap<string, number>,
 ): LaneRow[] {
   const rows: LaneRow[] = [];
-  const roots = state.rootIds.filter((id) => state.agents.has(id)).sort(byStart(state));
+  const sort = byOrder(state, order);
+  const roots = state.rootIds.filter((id) => state.agents.has(id)).sort(sort);
   const visit = (id: string, depth: number, parentRow: number, guard: number) => {
     const a = state.agents.get(id);
     if (!a || guard > 256) return;
@@ -441,7 +492,7 @@ export function flattenLanes(
     const isOpen = expanded.has(id) && kids.length > 0;
     const row = rows.length;
     rows.push({ agentId: id, depth, hasChildren: kids.length > 0, expanded: isOpen, parentRow });
-    if (isOpen) for (const c of [...kids].sort(byStart(state))) visit(c, depth + 1, row, guard + 1);
+    if (isOpen) for (const c of [...kids].sort(sort)) visit(c, depth + 1, row, guard + 1);
   };
   for (const r of roots) {
     const a = state.agents.get(r)!;
@@ -498,6 +549,7 @@ export function summarizeWorkspace(workspaceId: string, state: ProjectedState, e
   } as WorkspaceSummary['counts'];
   let tokens: number | null = null;
   for (const a of state.agents.values()) {
+    if (a.runtime === TODO_RUNTIME) continue; // to-do lists aren't agents
     if (!exclude?.has(a.id)) {
       counts.total++;
       counts[a.status]++;

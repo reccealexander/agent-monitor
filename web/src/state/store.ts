@@ -7,6 +7,7 @@
 import { create } from 'zustand';
 import type { AdapterInfo, AgentEvent, AgentIndexEntry, ProjectedState, SpriteChoice, TodoItem, Workspace, WorkspaceSummary } from '../../../shared/types.ts';
 import type { SpriteStyle } from '../timeline/sprites.ts';
+import { TODO_RUNTIME } from '../../../shared/types.ts';
 import { EventLog, applyEvent, createState, project } from '../../../shared/projection.ts';
 
 export interface WsData {
@@ -66,6 +67,8 @@ interface Settings {
   inspectorW: number;
   inspectorCollapsed: boolean;
   laneHeaderW: number;
+  /** Show to-do list lanes alongside agents in every timeline view. */
+  showLists: boolean;
 }
 
 interface Store {
@@ -78,6 +81,8 @@ interface Store {
   agentIndex: AgentIndexEntry[];
   /** User nicknames by agent id (display only; events keep the runtime name). */
   aliases: Record<string, string>;
+  /** User-chosen lane order (server-side), agent and list ids top to bottom. */
+  laneOrder: string[];
   /** Per-agent sprite picks (server-side, display only). */
   spriteChoices: Record<string, SpriteChoice>;
   /** Agents archived on the dashboard (server-side). */
@@ -131,6 +136,7 @@ export const useStore = create<Store>((set, get) => ({
   aliases: {},
   archivedAgents: {},
   spriteChoices: {},
+  laneOrder: [],
   todos: [],
   hiddenAgents: persisted.hiddenAgents ?? {},
   paseo: null,
@@ -141,7 +147,7 @@ export const useStore = create<Store>((set, get) => ({
   expanded: persisted.expanded ?? {},
   selectedAgent: null,
   selectedEvent: null,
-  settings: { bubbleDetail: 'normal', reducedMotion: prefersReducedMotion, laneFilter: 'all', showArchived: false, allWorkspace: 'all', allRuntime: 'all', syncRenameToPaseo: true, showHiddenAgents: false, showArchivedAgents: false, spriteStyle: 'robots', sidebarW: 252, sidebarCollapsed: false, inspectorW: 360, inspectorCollapsed: false, laneHeaderW: 264, ...(persisted.settings ?? {}) },
+  settings: { bubbleDetail: 'normal', reducedMotion: prefersReducedMotion, laneFilter: 'all', showArchived: false, allWorkspace: 'all', allRuntime: 'all', syncRenameToPaseo: true, showHiddenAgents: false, showArchivedAgents: false, spriteStyle: 'robots', sidebarW: 252, sidebarCollapsed: false, inspectorW: 360, inspectorCollapsed: false, laneHeaderW: 264, showLists: true, ...(persisted.settings ?? {}) },
   toast: null,
 
   setActiveWs(id) {
@@ -231,10 +237,15 @@ function flushPending(): void {
     list.push(e);
     byWs.set(ws, list);
   };
+  const lists = listWorkspaceIds();
   for (const e of batch) {
     const d = wsData.get(e.workspaceId);
     if (d?.loaded || d?.loading) add(e.workspaceId, e); // unopened workspaces: summaries + index cover them
     if (all && !archived.has(e.workspaceId)) add(ALL_WS, e);
+    // To-do list lanes also run alongside the agents of every open workspace.
+    if (e.runtime === TODO_RUNTIME) {
+      for (const [id, od] of wsData) if (id !== ALL_WS && id !== e.workspaceId && !lists.has(id) && (od.loaded || od.loading)) add(id, e);
+    }
   }
   for (const [ws, list] of byWs) mergeInto(getWsData(ws), list);
   if (byWs.size) bumpVersion();
@@ -256,6 +267,32 @@ export function bumpVersion(): void {
   else if (!bumpTimer) bumpTimer = setTimeout(run, 250 - (now - lastBump));
 }
 
+/** Ids of to-do list workspaces. */
+export function listWorkspaceIds(): Set<string> {
+  return new Set(useStore.getState().workspaces.filter((w) => w.kind === 'todo').map((w) => w.id));
+}
+
+/** Every loaded list-lane event, for seeding an agent workspace's timeline. */
+export function loadedListEvents(): AgentEvent[] {
+  const out: AgentEvent[] = [];
+  for (const id of listWorkspaceIds()) { const d = wsData.get(id); if (d?.loaded) out.push(...d.log.events); }
+  return out;
+}
+
+/** Remove events of deleted workspaces (e.g. a deleted list) from every other view's log. */
+export function dropWorkspaceEvents(ids: string[]): void {
+  const gone = new Set(ids);
+  for (const [id, d] of wsData) {
+    if (gone.has(id) || !d.log.events.some((e) => gone.has(e.workspaceId))) continue;
+    const keep = d.log.events.filter((e) => !gone.has(e.workspaceId));
+    d.log = new EventLog();
+    d.log.insert(keep);
+    d.live = project(d.log.events);
+  }
+  historyCache = null;
+  bumpVersion();
+}
+
 export function replaceWorkspaceEvents(ws: string, events: AgentEvent[]): void {
   const d = getWsData(ws);
   const prev = d.log.events; // keep anything streamed in while the snapshot was loading
@@ -268,7 +305,18 @@ export function replaceWorkspaceEvents(ws: string, events: AgentEvent[]): void {
   historyCache = null;
   const all = wsData.get(ALL_WS);
   if (all && ws !== ALL_WS && !useStore.getState().workspaces.find((w) => w.id === ws)?.archived) mergeInto(all, d.log.events);
+  // A list that finished loading after some agent workspaces: add its lane to them.
+  const lists = listWorkspaceIds();
+  if (lists.has(ws)) for (const [id, od] of wsData) if (id !== ALL_WS && !lists.has(id) && od.loaded) mergeInto(od, d.log.events);
   bumpVersion();
+}
+
+let orderCache: { ids: string[]; map: Map<string, number> } | null = null;
+/** Lane order as id → rank (memoised on the array identity). */
+export function laneOrderMap(): Map<string, number> {
+  const ids = useStore.getState().laneOrder;
+  if (orderCache?.ids !== ids) orderCache = { ids, map: new Map(ids.map((id, i) => [id, i])) };
+  return orderCache.map;
 }
 
 /** Start the combined view: seed it with already-loaded workspaces; the caller loads the rest. */

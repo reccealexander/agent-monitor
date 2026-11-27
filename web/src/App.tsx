@@ -10,6 +10,7 @@ import { AgentPalette } from './components/AgentPalette.tsx';
 import { WorkspacePaseoButton } from './components/Paseo.tsx';
 import { SpriteStyleMenu } from './components/SpritePicker.tsx';
 import { aggregateSummaries } from './lib/summaries.ts';
+import { nudgeLane } from './lib/laneOrder.ts';
 import { loadWorkspace } from './state/connection.ts';
 import { STATUS_COLOR, fmtTokens, fmtUsd, PROVENANCE_LABEL } from './lib/format.ts';
 import { TodoView } from './components/TodoView.tsx';
@@ -70,7 +71,7 @@ function TopBar() {
   const state = displayedState();
   // In history mode counts come from the reconstructed state, not the live summary.
   const counts = view.cursor !== null && state
-    ? [...state.agents.values()].reduce<Record<string, number>>((m, a) => { m[a.status] = (m[a.status] ?? 0) + 1; return m; }, {})
+    ? [...state.agents.values()].reduce<Record<string, number>>((m, a) => { if (a.runtime !== 'todo') m[a.status] = (m[a.status] ?? 0) + 1; return m; }, {})
     : (summary?.counts as unknown as Record<string, number> | undefined) ?? {};
   const set = useStore.getState().setSettings;
   const items: [string, string][] = [['running', 'running'], ['waiting_approval', 'approval'], ['blocked', 'blocked'], ['paused', 'paused'], ['idle', 'idle'], ['failed', 'failed'], ['completed', 'done']];
@@ -145,6 +146,12 @@ function useKeyboard() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); useStore.getState().openPalette(); return; }
       if (useStore.getState().paletteOpen) return;
       if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+      // ⌥↑ / ⌥↓ move the selected lane among its siblings.
+      if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        const sel = useStore.getState().selectedAgent;
+        if (sel && activeRenderer) { e.preventDefault(); nudgeLane(activeRenderer.rows, sel, e.key === 'ArrowUp' ? -1 : 1); }
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === '/') { e.preventDefault(); useStore.getState().openPalette(); return; }
       const st = useStore.getState();

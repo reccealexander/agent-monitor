@@ -7,8 +7,10 @@ import {
 import { useStore } from '../state/store.ts';
 import { setAgentSprite, useSprite } from '../lib/sprite.ts';
 
-const FAMILY_LABEL: Record<SpriteFamily, string> = { bird: 'Birds', robot: 'Robots', animal: 'Animals' };
-const FAMILIES: SpriteFamily[] = ['bird', 'robot', 'animal'];
+const FAMILY_LABEL: Record<SpriteFamily, string> = { bird: 'Birds', robot: 'Robots', animal: 'Animals', list: 'Lists' };
+const FAMILIES: SpriteFamily[] = ['bird', 'robot', 'animal', 'list'];
+/** Agent families for the default style (lists always default to the notepad). */
+const AGENT_FAMILIES: SpriteFamily[] = ['bird', 'robot', 'animal'];
 
 function Thumb({ kind, color, size, pose = 'stand' }: { kind: SpriteKind; color: string; size: number; pose?: 'stand' | 'cheer' }) {
   return <img src={spriteDataUrl({ kind, color }, pose, size)} width={size} height={size} alt="" className="pointer-events-none shrink-0 object-contain" style={{ width: size, height: size }} />;
@@ -121,7 +123,7 @@ export function SpriteStyleMenu() {
           </div>
           <div className="mb-1 text-[11.5px] font-semibold text-ink-faint">Or make every agent one kind (colours vary per agent)</div>
           <div className="flex flex-wrap gap-0.5">
-            {FAMILIES.flatMap((f) => KINDS_BY_FAMILY[f]).map((k) => (
+            {AGENT_FAMILIES.flatMap((f) => KINDS_BY_FAMILY[f]).map((k) => (
               <button key={k} onClick={() => set(k)} title={KIND_LABEL[k]} aria-label={`Every agent as ${KIND_LABEL[k]}`} aria-pressed={style === k}
                 className={`grid h-[40px] w-[40px] place-items-center rounded-lg border ${style === k ? 'border-st-running bg-[#eef3ff]' : 'border-transparent hover:bg-hover'}`}>
                 <Thumb kind={k} color={naturalColor(k) ?? '#7aa7f7'} size={34} />
