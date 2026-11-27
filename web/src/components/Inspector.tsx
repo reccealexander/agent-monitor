@@ -17,6 +17,7 @@ import { spriteDataUrl } from '../timeline/sprites.ts';
 import { useSprite } from '../lib/sprite.ts';
 import { AgentSpritePicker } from './SpritePicker.tsx';
 import { TodoTasks, clearDoneTodos } from './TodoView.tsx';
+import { URGENCY_COLOR, fmtDue, listUrgency, urgencyOf } from '../lib/urgency.ts';
 import { CollapseButton, INSPECTOR_LIMITS, ResizeHandle, fitLimits } from './ResizeHandle.tsx';
 import { activeRenderer, scrubTo } from '../timeline/Timeline.tsx';
 
@@ -168,7 +169,7 @@ function AgentDetail({ a, state, selectedEvent }: { a: AgentState; state: Projec
           <div className="min-w-0 flex-1">
             <NameHeader a={a} />
             <div className="mt-1 flex items-center gap-1.5 text-[12px]">
-              <span className="h-2 w-2 rounded-full" style={{ background: STATUS_COLOR[a.status] }} />
+              <span className="h-2 w-2 rounded-full" style={{ background: (() => { const u = isList ? listUrgency(a.todo?.items, t) : null; return u ? URGENCY_COLOR[u.level] : STATUS_COLOR[a.status]; })() }} />
               <span className="text-ink">{statusDetail(a)}</span>
               <span className="text-ink-faint">· {fmtDuration(t - a.statusSince)}</span>
             </div>
@@ -254,6 +255,7 @@ function AgentDetail({ a, state, selectedEvent }: { a: AgentState; state: Projec
 function ListTasks({ a, live }: { a: AgentState; live: boolean }) {
   const items = a.todo?.items ?? [];
   const counts = todoCounts(items);
+  const cursorAt = useStore((s) => s.view.cursor) ?? now();
   const liveDone = useStore((s) => s.todos.filter((x) => x.workspaceId === a.workspaceId && x.done).length);
   if (live) {
     return (
@@ -274,6 +276,7 @@ function ListTasks({ a, live }: { a: AgentState; live: boolean }) {
             <li key={x.id} className="flex items-center gap-2 text-[12.5px]">
               <span className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full border-2 ${x.done ? 'border-st-completed bg-st-completed' : 'border-line-strong'}`} aria-hidden />
               <span className={x.done ? 'text-ink-faint line-through' : 'text-ink'}>{x.text}</span>
+              {!x.done && x.dueAt && <span className="ml-auto shrink-0 text-[11px] font-semibold" style={{ color: URGENCY_COLOR[urgencyOf(x.dueAt, cursorAt)!] }}>{fmtDue(x.dueAt, cursorAt)}</span>}
             </li>
           ))}
         </ul>

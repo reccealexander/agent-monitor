@@ -7,6 +7,7 @@ import { STATUS_COLOR, STATUS_LABEL, fmtAgo, fmtTokens, fmtUsd } from '../lib/fo
 import { aggregateSummaries } from '../lib/summaries.ts';
 import { WorkspaceDialog } from './WorkspaceDialog.tsx';
 import { Modal } from './Modal.tsx';
+import { URGENCY_COLOR, fmtDue, listUrgency } from '../lib/urgency.ts';
 import { CollapseButton, ResizeHandle, SIDEBAR_LIMITS, fitLimits } from './ResizeHandle.tsx';
 
 const COUNT_KEYS = [
@@ -197,6 +198,7 @@ function TodoListItem({ w, counts, active, onOpen, onEdit, onRemove }: { w: Work
     catch (err) { useStore.getState().showToast((err as Error).message, 'error'); }
   };
   const open = counts?.open ?? 0, done = counts?.done ?? 0;
+  const urg = listUrgency(useStore((s) => s.todos).filter((t) => t.workspaceId === w.id), now());
   return (
     <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }} onDoubleClick={onEdit}
       className={`group mb-1 cursor-pointer rounded-xl border px-3 py-2.5 ${active ? 'border-line bg-white shadow-soft' : 'border-transparent hover:bg-white/70'} ${w.archived ? 'opacity-60' : ''}`}
@@ -212,6 +214,7 @@ function TodoListItem({ w, counts, active, onOpen, onEdit, onRemove }: { w: Work
       </div>
       <div className="mt-0.5 truncate text-[11px] text-ink-faint tabular">
         {open === 0 && done === 0 ? (w.description ?? 'No tasks yet') : `${open} open · ${done} done`}
+        {urg && <span className="font-semibold" style={{ color: urg.level === 'soon' ? '#8a6400' : URGENCY_COLOR[urg.level] }}> · {fmtDue(urg.dueAt, now())}</span>}
       </div>
     </div>
   );

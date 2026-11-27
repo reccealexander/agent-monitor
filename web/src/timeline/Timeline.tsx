@@ -13,6 +13,7 @@ import { EditableName } from '../components/EditableName.tsx';
 import { nameOf } from '../lib/names.ts';
 import { latestAgentMessage } from '../lib/messages.ts';
 import { areSiblings, dropLane } from '../lib/laneOrder.ts';
+import { URGENCY_COLOR, URGENCY_LABEL, fmtDue, listUrgency } from '../lib/urgency.ts';
 import { eventTime, type DescendantStats } from '../../../shared/projection.ts';
 
 export let activeRenderer: TimelineRenderer | null = null;
@@ -356,6 +357,7 @@ function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel, 
   const t = now();
   const stale = !isList && !TERMINAL_STATUSES.has(a.status) && a.status !== 'idle' && t - a.lastEventAt > 5 * 60_000;
   const tasks = isList ? todoCounts(a.todo?.items) : null;
+  const urg = isList ? listUrgency(a.todo?.items, useStore.getState().view.cursor ?? t) : null;
   const sprite = useSprite(a.id, a.sprite);
   const avatar = useMemo(() => spriteDataUrl(sprite, a.status === 'failed' ? 'fail' : isList && a.status === 'completed' ? 'cheer' : 'stand', 26), [sprite, a.status, isList]);
   const tk = a.tokens;
@@ -420,8 +422,14 @@ function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel, 
         ><EyeIcon off={hidden} /></button>
       </div>
       <div className="flex min-w-0 items-center gap-1.5 pl-[22px] text-[11px]">
-        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: STATUS_COLOR[a.status] }} />
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: urg ? URGENCY_COLOR[urg.level] : STATUS_COLOR[a.status] }} />
         <span className="shrink-0 text-ink-muted">{statusDetail(a)}</span>
+        {urg && (
+          <span className="min-w-0 truncate font-semibold" style={{ color: urg.level === 'soon' ? '#8a6400' : URGENCY_COLOR[urg.level] }}
+            title={`${URGENCY_LABEL[urg.level]}: ${urg.text} (${new Date(urg.dueAt).toLocaleString()})${urg.count > 1 ? ` · ${urg.count} tasks have deadlines` : ''}`}>
+            · {urg.text.length > 18 ? `${urg.text.slice(0, 17)}…` : urg.text} {fmtDue(urg.dueAt, useStore.getState().view.cursor ?? t)}
+          </span>
+        )}
         {stale && <span className="shrink-0 text-st-blocked" title="No events for over 5 minutes">· quiet {Math.round((t - a.lastEventAt) / 60_000)}m</span>}
         {hasChildren && !expanded && desc && (
           <span className="ml-auto flex shrink-0 items-center gap-1 text-ink-faint" title={descDots.map(([s, n]) => `${n} ${STATUS_LABEL[s]}`).join(', ')}>
@@ -435,7 +443,7 @@ function LaneHeader({ a, depth, hasChildren, expanded, desc, selected, wsLabel, 
       {tasks ? (
         <div className="flex items-center gap-2 pl-[22px]" title={`${tasks.done} of ${tasks.open + tasks.done} tasks done`}>
           <div className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-sunk">
-            {tasks.open + tasks.done > 0 && <div className="h-full rounded-full bg-st-completed" style={{ width: `${(tasks.done / (tasks.open + tasks.done)) * 100}%` }} />}
+            {tasks.open + tasks.done > 0 && <div className="h-full rounded-full" style={{ width: `${(tasks.done / (tasks.open + tasks.done)) * 100}%`, background: urg ? URGENCY_COLOR[urg.level] : '#1f9d63' }} />}
           </div>
           <span className="tabular shrink-0 text-[10.5px] text-ink-faint">{tasks.done}/{tasks.open + tasks.done} done</span>
         </div>
@@ -568,6 +576,15 @@ function MessageHover({ a, children }: { a: AgentState; children: React.ReactNod
         <div className="font-bold text-ink">{name}</div>
         <div className="mt-0.5 leading-snug text-ink">{msg ? msg.text : 'No messages from this agent yet'}</div>
         {msg && <div className="mt-1 text-[11px] text-ink-faint">{fmtAgo(at, cursor ?? now())} · {fmtClock(at)}</div>}
+        {(() => {
+          const u = a.runtime === 'todo' ? listUrgency(a.todo?.items, cursor ?? now()) : null;
+          return u && (
+            <div className="mt-1.5 flex items-center gap-1.5 border-t border-line pt-1.5 text-[11.5px] font-semibold" style={{ color: u.level === 'soon' ? '#8a6400' : URGENCY_COLOR[u.level] }}>
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: URGENCY_COLOR[u.level] }} />
+              Next: {u.text} · {fmtDue(u.dueAt, cursor ?? now())}
+            </div>
+          );
+        })()}
       </div>,
       document.body,
     );

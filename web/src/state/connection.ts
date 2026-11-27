@@ -149,8 +149,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   createWorkspace: (b: { name: string; description?: string; directory?: string; kind?: WorkspaceKind }) => request<Workspace>('POST', '/api/workspaces', b),
-  addTodo: (workspaceId: string, text: string) => request<TodoItem>('POST', `/api/workspaces/${encodeURIComponent(workspaceId)}/todos`, { text }),
-  updateTodo: (id: string, b: Partial<Pick<TodoItem, 'text' | 'done' | 'position'>>) => request<TodoItem>('PATCH', `/api/todos/${encodeURIComponent(id)}`, b),
+  addTodo: (workspaceId: string, text: string, dueAt?: number | null) => request<TodoItem>('POST', `/api/workspaces/${encodeURIComponent(workspaceId)}/todos`, { text, dueAt: dueAt ?? null }),
+  updateTodo: (id: string, b: Partial<Pick<TodoItem, 'text' | 'done' | 'position' | 'dueAt'>>) => request<TodoItem>('PATCH', `/api/todos/${encodeURIComponent(id)}`, b),
   deleteTodo: (id: string) => request<{ ok: boolean }>('DELETE', `/api/todos/${encodeURIComponent(id)}`),
   clearDoneTodos: (workspaceId: string) => request<{ ok: boolean; removed: number }>('DELETE', `/api/workspaces/${encodeURIComponent(workspaceId)}/todos?done=1`),
   updateWorkspace: (id: string, b: Partial<Pick<Workspace, 'name' | 'description' | 'directory' | 'archived'>>) =>

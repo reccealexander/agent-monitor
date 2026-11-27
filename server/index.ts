@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { EventStore } from './store.ts';
-import { Hub, validateEvent } from './hub.ts';
+import { Hub, cleanDueAt, validateEvent } from './hub.ts';
 import { SimulatorAdapter } from './adapters/simulator.ts';
 import { ClaudeCodeAdapter } from './adapters/claude-code.ts';
 import { CodexAdapter } from './adapters/codex.ts';
@@ -100,8 +100,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/todos' && method === 'GET') return json(res, 200, hub.todos());
     const wsTodos = p.match(/^\/api\/workspaces\/([^/]+)\/todos$/);
     if (wsTodos && method === 'POST') {
-      const b = (await readBody(req)) as { text?: unknown };
-      const r = hub.addTodo(decodeURIComponent(wsTodos[1]), typeof b.text === 'string' ? b.text : '');
+      const b = (await readBody(req)) as { text?: unknown; dueAt?: unknown };
+      const r = hub.addTodo(decodeURIComponent(wsTodos[1]), typeof b.text === 'string' ? b.text : '', cleanDueAt(b.dueAt) ?? null);
       return 'error' in r ? json(res, r.error === 'workspace not found' ? 404 : 400, r) : json(res, 201, r);
     }
     if (wsTodos && method === 'DELETE' && url.searchParams.get('done') === '1') {
@@ -114,6 +114,7 @@ const server = http.createServer(async (req, res) => {
         text: typeof b.text === 'string' ? b.text : undefined,
         done: typeof b.done === 'boolean' ? b.done : undefined,
         position: typeof b.position === 'number' ? b.position : undefined,
+        dueAt: cleanDueAt(b.dueAt),
       });
       if (!r) return json(res, 404, { error: 'task not found' });
       return 'error' in r ? json(res, 400, r) : json(res, 200, r);

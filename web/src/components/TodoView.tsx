@@ -3,6 +3,7 @@ import { todoAgentId, type TodoItem, type Workspace } from '../../../shared/type
 import { now, useStore } from '../state/store.ts';
 import { api } from '../state/connection.ts';
 import { fmtAgo } from '../lib/format.ts';
+import { URGENCY_COLOR, URGENCY_LABEL, fmtDue, toLocalInput, urgencyOf } from '../lib/urgency.ts';
 import { spriteDataUrl } from '../timeline/sprites.ts';
 import { useSprite } from '../lib/sprite.ts';
 
@@ -30,7 +31,7 @@ async function optimistic(change: (list: TodoItem[]) => TodoItem[], call: () => 
   }
 }
 
-const patchTodo = (id: string, patch: Partial<Pick<TodoItem, 'text' | 'done' | 'position'>>) =>
+const patchTodo = (id: string, patch: Partial<Pick<TodoItem, 'text' | 'done' | 'position' | 'dueAt'>>) =>
   optimistic(
     (list) => list.map((t) => (t.id === id ? { ...t, ...patch, ...(patch.done !== undefined ? { completedAt: patch.done ? now() : null } : {}) } : t)),
     () => api.updateTodo(id, patch),
@@ -224,6 +225,7 @@ function TodoRow({ t, dragging, dropMark, onDragStart, onDragOver, onDrop }: {
           {t.text}
         </span>
       )}
+      {!t.done && !editing && <DueControl t={t} />}
       {t.done && t.completedAt && <span className="shrink-0 text-[11px] text-ink-faint" title={new Date(t.completedAt).toLocaleString()}>{fmtAgo(t.completedAt, now())}</span>}
       {!editing && (
         <span className="hidden shrink-0 gap-0.5 group-focus-within:flex group-hover:flex">
@@ -232,5 +234,64 @@ function TodoRow({ t, dragging, dropMark, onDragStart, onDragOver, onDrop }: {
         </span>
       )}
     </li>
+  );
+}
+
+/** Next 5 pm (today if it's still ahead, else tomorrow): a sensible default deadline. */
+function defaultDue(): number {
+  const d = new Date(now());
+  d.setHours(17, 0, 0, 0);
+  if (d.getTime() <= now() + 30 * 60_000) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+
+/** Deadline chip for an open task: shows urgency, click to set, change or clear it. */
+export function DueControl({ t }: { t: TodoItem }) {
+  const [open, setOpen] = useState(false);
+  const [, tick] = useState(0);
+  // Re-render every 30s so "due in …" and the colour stay current.
+  useEffect(() => { if (!t.dueAt) return; const id = setInterval(() => tick((x) => x + 1), 30_000); return () => clearInterval(id); }, [t.dueAt]);
+  const level = urgencyOf(t.dueAt, now());
+  const set = (dueAt: number | null) => { setOpen(false); if (dueAt !== (t.dueAt ?? null)) void patchTodo(t.id, { dueAt }); };
+
+  if (open) {
+    return (
+      <span className="flex shrink-0 items-center gap-1" onMouseDown={(e) => e.stopPropagation()}>
+        <input type="datetime-local" autoFocus aria-label={`Deadline for "${t.text}"`}
+          defaultValue={toLocalInput(t.dueAt ?? defaultDue())}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); }
+            if (e.key === 'Enter') { const v = Date.parse((e.target as HTMLInputElement).value); if (!Number.isNaN(v)) set(v); }
+          }}
+          onBlur={(e) => { const v = Date.parse(e.target.value); if (!Number.isNaN(v)) set(v); else setOpen(false); }}
+          className="rounded-md border border-st-running bg-white px-1 py-0.5 text-[11.5px] text-ink focus:outline-none" />
+        {t.dueAt && <button className="rounded-md px-1.5 text-[11px] font-semibold text-ink-faint hover:bg-chip hover:text-ink" onMouseDown={(e) => { e.preventDefault(); set(null); }}>Clear</button>}
+      </span>
+    );
+  }
+  if (!t.dueAt || !level) {
+    return (
+      <button onClick={() => setOpen(true)} title="Set a deadline" aria-label={`Set a deadline for "${t.text}"`}
+        className="hidden shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-semibold text-ink-faint hover:bg-chip hover:text-ink group-focus-within:flex group-hover:flex">
+        <CalendarIcon />Deadline
+      </button>
+    );
+  }
+  const color = URGENCY_COLOR[level];
+  return (
+    <button onClick={() => setOpen(true)} title={`${URGENCY_LABEL[level]} · ${new Date(t.dueAt).toLocaleString()} · click to change`}
+      className="flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold"
+      style={{ color: level === 'soon' ? '#8a6400' : color, background: `${color}22` }}>
+      <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
+      {fmtDue(t.dueAt, now())}
+    </button>
+  );
+}
+
+function CalendarIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+      <rect x="2" y="3" width="12" height="11" rx="2.5" /><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" strokeLinecap="round" />
+    </svg>
   );
 }

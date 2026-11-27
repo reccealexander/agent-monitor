@@ -116,3 +116,49 @@ describe('lane order', () => {
     await hub.shutdown();
   });
 });
+
+describe('task deadlines', () => {
+  it('stores deadlines, records changes in the lane, and validates input', async () => {
+    const { cleanDueAt } = await import('../server/hub.ts');
+    expect(cleanDueAt(null)).toBeNull();
+    expect(cleanDueAt('tomorrow')).toBeUndefined();
+    expect(cleanDueAt(Number.NaN)).toBeUndefined();
+    expect(cleanDueAt(1_800_000_000_000)).toBe(1_800_000_000_000);
+
+    const hub = new Hub(new EventStore(':memory:'), quiet);
+    const w = hub.createWorkspace({ name: 'Work', kind: 'todo' });
+    const due = Date.now() + 3_600_000;
+    const t = hub.addTodo(w.id, 'ship it', due) as { id: string; dueAt: number | null };
+    expect(t.dueAt).toBe(due);
+    expect(hub.todos()[0].dueAt).toBe(due);
+    expect(laneOf(hub, w.id).todo!.items[0].dueAt).toBe(due);
+
+    hub.updateTodo(t.id, { dueAt: null });
+    expect(hub.todos()[0].dueAt).toBeNull();
+    const last = hub.store.eventsForWorkspace(w.id).at(-1)!;
+    expect(last.summary).toBe('Deadline removed: ship it');
+    expect((last.payload as { op: string }).op).toBe('due');
+    expect(laneOf(hub, w.id).todo!.items[0].dueAt).toBeNull();
+    await hub.shutdown();
+  });
+
+  it('rates urgency by the most pressing open task', async () => {
+    const { listUrgency, urgencyOf, fmtDue } = await import('../web/src/lib/urgency.ts');
+    const now = 1_000_000_000_000, h = 3_600_000;
+    expect(urgencyOf(null, now)).toBeNull();
+    expect(urgencyOf(now - 1, now)).toBe('overdue');
+    expect(urgencyOf(now + 5 * h, now)).toBe('day');
+    expect(urgencyOf(now + 48 * h, now)).toBe('soon');
+    expect(urgencyOf(now + 200 * h, now)).toBe('later');
+    const items = [
+      { text: 'later', done: false, dueAt: now + 200 * h },
+      { text: 'finished', done: true, dueAt: now - h },
+      { text: 'soon', done: false, dueAt: now + 30 * h },
+      { text: 'none', done: false, dueAt: null },
+    ];
+    expect(listUrgency(items, now)).toMatchObject({ level: 'soon', text: 'soon', count: 2 });
+    expect(listUrgency([{ text: 'x', done: false, dueAt: null }], now)).toBeNull();
+    expect(fmtDue(now + 2 * h, now)).toBe('due in 2h');
+    expect(fmtDue(now - 30 * 60_000, now)).toBe('overdue by 30m');
+  });
+});

@@ -1,14 +1,15 @@
 # Agent Monitor
 
 A local-first, game-like command center for supervising parallel AI coding agents
-and the subagents they spawn. Every agent is a small rounded robot on its own
-horizontal lane. The x-axis is real time, the sprite stands at its latest
+and the subagents they spawn. Every agent is a small character (a robot, bird or
+animal) on its own horizontal lane. The x-axis is real time, the sprite stands at its latest
 observable event, and speech bubbles summarize what it just did. Delegation
 badges expand into time-aligned subagent lanes, recursively, to any depth.
 
-![Agent Monitor running the built-in demo: agent lanes on a live timeline, one agent's subagents expanded, and its details in the inspector](docs/screenshot.png)
+![Agent Monitor running the built-in demo in the All agents view: eight agents drawn as birds and named after them (Bonelli's eagle, galah, American woodcock, stubble quail, black woodpecker, mute swan, little penguin, owl), with two to-do lists running as lanes beneath them](docs/screenshot.png)
 
-*The built-in demo (`npm run demo`): every agent and number shown is simulated.*
+*The built-in demo (`npm run demo`) with the Birds sprite style, each agent renamed after its bird, and two to-do lists
+running in parallel. Every agent and number shown is simulated.*
 
 It is an **execution debugger, not a progress bar**. Positions come from event
 timestamps; nothing moves just because time passes. Every number in the inspector
@@ -292,8 +293,6 @@ A to-do list is a workspace with no agents, for tasks of your own. Create one wi
 the **+** next to **To-do lists** in the sidebar (or pick **To-do list** in the
 new-workspace dialog). Opening a list replaces the timeline and inspector with the list.
 
-![A to-do list in Agent Monitor](docs/todo-lists.png)
-
 - Type a task and press Enter to add it. Click the circle to check it off; checked
   tasks move to **Completed** (newest first) and can be unchecked.
 - Double-click a task (or hover → **Edit**) to change it; Enter saves, Esc cancels.
@@ -306,13 +305,30 @@ new-workspace dialog). Opening a list replaces the timeline and inspector with t
 
 ### Lists as lanes, next to the agents
 
+![Two to-do lists running as lanes beside the demo agents; the Release checklist lane is selected and the inspector shows its tasks, deadlines and change history](docs/todo-lists.png)
+
 Every list also appears as a **lane** on every timeline (each workspace and **All
 agents**), drawn by a notepad sprite. Lanes work the same way for lists as for agents:
 
 - The lane shows "3 open · 2 done" and a progress bar. Each change marks the track:
-  a blue dot when a task is added, a green check when one is done. A bubble names it
-  ("Done: Book flights"), and the sprite walks to it. A list whose tasks are all
-  checked cheers; an empty one dozes.
+  a blue dot when a task is added, a green check when one is done, and a bubble names
+  it ("Done: Book flights").
+- **The sprite travels with the current time.** A list isn't working in bursts like an
+  agent, so its notepad strolls along the "now" line instead of parking at the last
+  change. It stands still while you scrub history, and cheers when every task is
+  checked.
+- **Deadlines:** hover a task and click **Deadline** to set one (Enter saves, Esc
+  cancels, **Clear** removes it). The task shows a chip such as "due in 5h", and its
+  deadline is flagged on the lane's track. The list's sprite, trace and progress bar
+  take the colour of its most pressing open task:
+  - red: overdue (the sprite also gets an alert badge and hurries)
+  - orange: due within a day
+  - yellow: due within 3 days
+  - green: due later
+  - no open deadlines: the sprite's own colour
+
+  The lane, the sidebar and the hover card name the next deadline. Urgency is
+  measured against the live clock, or against the cursor while you scrub history.
 - **Click** the lane to edit the list in the inspector: add, check off, edit, delete,
   drag to reorder, and clear completed. **Open list** shows it full-page.
 - **History:** scrub back and the inspector shows the list as it was at that moment.

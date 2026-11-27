@@ -45,10 +45,10 @@ export function isTodoAgent(a: { runtime?: string } | null | undefined): boolean
 }
 
 /** A task as recorded in a list lane's history (mirrors the authoritative `todos` table). */
-export interface TodoSnapshot { id: string; text: string; done: boolean; position: number; createdAt: number; completedAt: number | null }
+export interface TodoSnapshot { id: string; text: string; done: boolean; position: number; createdAt: number; completedAt: number | null; dueAt?: number | null }
 
 export interface TodoUpdatedPayload {
-  op: 'add' | 'done' | 'reopen' | 'edit' | 'move' | 'remove' | 'clear';
+  op: 'add' | 'done' | 'reopen' | 'edit' | 'due' | 'move' | 'remove' | 'clear';
   task?: TodoSnapshot;
   /** For `clear`: the completed tasks that were removed. */
   removedIds?: string[];
@@ -226,6 +226,8 @@ export interface TodoItem {
   createdAt: number;
   completedAt: number | null;
   position: number;
+  /** Optional deadline (epoch ms). Drives the list sprite's urgency colour. */
+  dueAt: number | null;
 }
 
 export type ControlAction =

@@ -14,6 +14,7 @@ import { ALL_WS, displayedState, laneOrderMap, now, useStore, type BubbleDetail,
 import { ACTIVITY_COLOR, STATUS_COLOR, hexToNum, fmtAgo, fmtClock } from '../lib/format.ts';
 import { SPRITE_TEX, iconTexture, poseTextures, shadowTexture, type Icon, type Pose, type SpriteIdentity } from './sprites.ts';
 import { spriteOf } from '../lib/sprite.ts';
+import { URGENCY_COLOR, listUrgency, urgencyOf } from '../lib/urgency.ts';
 import { latestAgentMessage } from '../lib/messages.ts';
 
 export const LANE_H = 76;
@@ -317,11 +318,14 @@ export class TimelineRenderer {
 
   private drawAgent(a: AgentState, row: LaneRow, y0: number, head: number, mpp: number, tMin: number, tMax: number, state: ProjectedState, selected: boolean): void {
     const tr = this.tracks;
-    const color = hexToNum(STATUS_COLOR[a.status]);
+    const isList = a.runtime === TODO_RUNTIME;
+    const urg = isList ? listUrgency(a.todo?.items, head) : null;
+    const color = hexToNum(urg ? URGENCY_COLOR[urg.level] : STATUS_COLOR[a.status]);
     const ty = y0 + TRACK_Y;
-    const terminal = TERMINAL_STATUSES.has(a.status);
+    const terminal = TERMINAL_STATUSES.has(a.status) && !isList;
     const xs = this.x(a.startedAt, mpp);
-    const tObs = Math.min(head, terminal && a.endedAt ? a.endedAt : a.lastMoveAt);
+    // A list is "observed" right up to now: it runs with the clock.
+    const tObs = isList ? head : Math.min(head, terminal && a.endedAt ? a.endedAt : a.lastMoveAt);
     const xo = this.x(tObs, mpp);
     // Observed trace: neutral history, status colour only since the latest status change.
     if (xo >= -10 && xs <= this.width + 10) {
@@ -330,8 +334,18 @@ export class TimelineRenderer {
       const xStatus = Math.max(x0, this.x(Math.min(a.statusSince, tObs), mpp));
       if (x1 > xStatus) tr.roundRect(xStatus, ty - 1.5, Math.max(3, x1 - xStatus), 3, 1.5).fill({ color, alpha: 0.9 });
     }
+    // Deadlines of open tasks: a small flag on the track in the task's urgency colour.
+    if (isList) {
+      for (const t of a.todo?.items ?? []) {
+        if (t.done || !t.dueAt || t.dueAt < tMin || t.dueAt > tMax) continue;
+        const x = this.x(t.dueAt, mpp);
+        const c = hexToNum(URGENCY_COLOR[urgencyOf(t.dueAt, head)!]);
+        tr.roundRect(x - 0.75, ty - 13, 1.5, 13, 0.75).fill({ color: c });
+        tr.poly([x + 0.6, ty - 13, x + 8, ty - 10.5, x + 0.6, ty - 8]).fill({ color: c });
+      }
+    }
     // Open segment: alive, but no events since tObs (dotted — nothing is implied about progress)
-    if (!terminal) {
+    if (!terminal && !isList) {
       const xh = this.x(head, mpp);
       for (let x = Math.max(xo + 4, -4); x < Math.min(xh, this.width); x += 7) tr.circle(x, ty, 1.1).fill({ color, alpha: 0.45 });
     }
@@ -503,7 +517,15 @@ export class TimelineRenderer {
       const a = state.agents.get(row.agentId)!;
       const s = this.spriteFor(a);
       const terminal = TERMINAL_STATUSES.has(a.status);
-      const target = Math.min(head, terminal && a.endedAt ? a.endedAt : a.lastMoveAt);
+      const isList = a.runtime === TODO_RUNTIME;
+      // Lists aren't doing work in bursts: their sprite travels with the clock.
+      const target = isList ? head : Math.min(head, terminal && a.endedAt ? a.endedAt : a.lastMoveAt);
+      if (isList) {
+        // Tint by the most pressing deadline; the sprite's own colour when there is none.
+        const urg = listUrgency(a.todo?.items, head);
+        const tint = urg ? hexToNum(URGENCY_COLOR[urg.level]) : s.identity.colorNum;
+        if (s.body.tint !== tint) s.body.tint = tint;
+      }
       // Walk forward in time-space toward the latest event; snap backwards and on big jumps.
       let walking = false;
       if (s.shownTime === null || target < s.shownTime || reduced) s.shownTime = target;
@@ -551,8 +573,12 @@ export class TimelineRenderer {
         const celebrating = a.endedAt !== null && head - a.endedAt < 2200;
         return { pose: celebrating ? (alt(220) ? 'cheer' : 'stand') : 'cheer', icon: 'check', iconColor: STATUS_COLOR.completed, alpha: 1, bob: 0 };
       }
-      const open = a.todo?.items.some((x) => !x.done) ?? false;
-      return open ? { pose: 'stand', icon: null, iconColor: '', alpha: 1, bob: bob(900) } : { pose: 'sleep', icon: null, iconColor: '', alpha: 0.85, bob: 0 };
+      // Keeping pace with the clock: a steady stroll while live, standing still when scrubbing history.
+      const live = useStore.getState().view.cursor === null;
+      const urg = listUrgency(a.todo?.items, head);
+      const icon: Icon | null = urg?.level === 'overdue' ? 'alert' : null;
+      if (live && !reduced) return { pose: alt(urg?.level === 'overdue' ? 160 : 300) ? 'walk2' : 'walk1', icon, iconColor: URGENCY_COLOR.overdue, alpha: 1, bob: 0 };
+      return { pose: 'stand', icon, iconColor: URGENCY_COLOR.overdue, alpha: 1, bob: 0 };
     }
     switch (a.status) {
       case 'waiting_approval': return { pose: 'raise', icon: 'alert', iconColor: STATUS_COLOR.waiting_approval, alpha: 1, bob: 0 };

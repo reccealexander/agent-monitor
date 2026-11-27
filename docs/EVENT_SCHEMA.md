@@ -43,7 +43,7 @@ every in-memory log.
 | `agent_paused` / `agent_resumed` | status → paused / running | |
 | `agent_blocked` / `agent_unblocked` | status → blocked (reason = `summary`) / running | `reason` |
 | `agent_idle` | status → idle ("waiting for input": an interactive session finished its turn) | |
-| `todo_updated` | to-do list lanes (runtime `todo`, agent `todo:<list id>`): applies one task change; status → idle while tasks are open, completed when all are checked | `TodoUpdatedPayload`: `op` (`add`/`done`/`reopen`/`edit`/`move`/`remove`/`clear`), `task` (`TodoSnapshot`), `removedIds` |
+| `todo_updated` | to-do list lanes (runtime `todo`, agent `todo:<list id>`): applies one task change; status → idle while tasks are open, completed when all are checked | `TodoUpdatedPayload`: `op` (`add`/`done`/`reopen`/`edit`/`due`/`move`/`remove`/`clear`), `task` (`TodoSnapshot`, including `dueAt`), `removedIds` |
 | `error_encountered` | adds a non-fatal error | `message`, `code`, `retryable` |
 | `agent_failed` | terminal: failed, running tools → cancelled | `message` |
 | `agent_completed` / `agent_cancelled` | terminal | |
@@ -109,7 +109,7 @@ reported per index and the rest of the batch is still stored.
 | `GET /api/adapters` | adapter info and capabilities |
 | `GET /api/agents` | compact index of every agent in every workspace (`AgentIndexEntry[]`, newest activity first) |
 | `GET /api/lane-order` · `PUT /api/lane-order` | user-chosen lane order `{ids}` (agent and list ids, top to bottom; siblings follow it). Broadcast as a `lane_order` message |
-| `GET /api/todos` · `POST /api/workspaces/:id/todos` · `PATCH /api/todos/:id` · `DELETE /api/todos/:id` · `DELETE /api/workspaces/:id/todos?done=1` | to-do tasks: list all / add `{text}` (to-do workspaces only) / update `{text?, done?, position?}` / delete / clear completed. Broadcast to clients as a `todos` message |
+| `GET /api/todos` · `POST /api/workspaces/:id/todos` · `PATCH /api/todos/:id` · `DELETE /api/todos/:id` · `DELETE /api/workspaces/:id/todos?done=1` | to-do tasks: list all / add `{text, dueAt?}` (to-do workspaces only) / update `{text?, done?, position?, dueAt?}` (`dueAt`: epoch ms or `null` to clear) / delete / clear completed. Broadcast to clients as a `todos` message |
 | `PUT /api/agents/:id/sprite` | `{kind?, color?}`: per-agent sprite pick (`kind` from `SPRITE_KINDS` in `shared/types.ts`, `color` as `#rrggbb`); `{}` clears it. Broadcast to clients as a `sprites` message |
 | `PUT /api/agents/:id/archived` | `{archived, syncPaseo?}`: archive/unarchive an agent on the dashboard; `syncPaseo` also runs `paseo archive` (one-way) |
 | `PUT /api/agents/:id/name` | `{name, syncPaseo?}`: set a display nickname (empty/null resets); optionally renames the matching Paseo agent and restores its old name on reset |

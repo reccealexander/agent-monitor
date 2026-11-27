@@ -61,7 +61,14 @@ const ARCHIVED_PREFIX = 'archived:agent:';
 const LANE_ORDER_KEY = 'lane:order';
 const MAX_LANE_ORDER = 5000;
 
-const snapshot = (t: TodoItem): TodoSnapshot => ({ id: t.id, text: t.text, done: t.done, position: t.position, createdAt: t.createdAt, completedAt: t.completedAt });
+const snapshot = (t: TodoItem): TodoSnapshot => ({ id: t.id, text: t.text, done: t.done, position: t.position, createdAt: t.createdAt, completedAt: t.completedAt, dueAt: t.dueAt ?? null });
+/** A deadline must be a real time; null clears it. Anything else is ignored. */
+export function cleanDueAt(v: unknown): number | null | undefined {
+  if (v === null) return null;
+  if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
+  return v > 0 && v < 8.64e15 ? Math.round(v) : undefined;
+}
+const fmtDueShort = (ms: number) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const clip = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 interface WsProjection { log: EventLog; state: ProjectedState; dirty: boolean; needsRebuild: boolean }
@@ -295,7 +302,7 @@ export class Hub {
 
   private broadcastTodos(): void { this.broadcast({ type: 'todos', todos: this.todos() }); }
 
-  addTodo(workspaceId: string, text: string): TodoItem | { error: string } {
+  addTodo(workspaceId: string, text: string, dueAt: number | null = null): TodoItem | { error: string } {
     const w = this.store.getWorkspace(workspaceId);
     if (!w) return { error: 'workspace not found' };
     if (w.kind !== 'todo') return { error: 'not a to-do workspace' };
@@ -303,7 +310,7 @@ export class Hub {
     if (!clean) return { error: 'task text is empty' };
     const t: TodoItem = {
       id: `td_${crypto.randomUUID().slice(0, 12)}`, workspaceId, text: clean, done: false,
-      createdAt: Date.now(), completedAt: null, position: this.store.maxTodoPosition(workspaceId) + 1,
+      createdAt: Date.now(), completedAt: null, position: this.store.maxTodoPosition(workspaceId) + 1, dueAt,
     };
     this.store.saveTodo(t);
     this.broadcastTodos();
@@ -311,7 +318,7 @@ export class Hub {
     return t;
   }
 
-  updateTodo(id: string, patch: { text?: string; done?: boolean; position?: number }): TodoItem | { error: string } | null {
+  updateTodo(id: string, patch: { text?: string; done?: boolean; position?: number; dueAt?: number | null }): TodoItem | { error: string } | null {
     const t = this.store.getTodo(id);
     if (!t) return null;
     const next = { ...t };
@@ -325,11 +332,16 @@ export class Hub {
       next.completedAt = patch.done ? Date.now() : null;
     }
     if (patch.position !== undefined && Number.isFinite(patch.position)) next.position = patch.position;
+    if (patch.dueAt !== undefined) next.dueAt = patch.dueAt;
     this.store.saveTodo(next);
     this.broadcastTodos();
     // One history entry per change, named after its most visible effect.
     if (next.done !== t.done) this.emitTodo(t.workspaceId, { op: next.done ? 'done' : 'reopen', task: snapshot(next) }, `${next.done ? 'Done' : 'Reopened'}: ${clip(next.text)}`);
     else if (next.text !== t.text) this.emitTodo(t.workspaceId, { op: 'edit', task: snapshot(next) }, `Edited: ${clip(next.text)}`);
+    else if ((next.dueAt ?? null) !== (t.dueAt ?? null)) {
+      this.emitTodo(t.workspaceId, { op: 'due', task: snapshot(next) },
+        next.dueAt ? `Due ${fmtDueShort(next.dueAt)}: ${clip(next.text)}` : `Deadline removed: ${clip(next.text)}`);
+    }
     else if (next.position !== t.position) this.emitTodo(t.workspaceId, { op: 'move', task: snapshot(next) });
     return next;
   }

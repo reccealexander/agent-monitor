@@ -63,6 +63,9 @@ export class EventStore {
     // Older databases predate workspace kinds.
     const cols = this.db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[];
     if (!cols.some((c) => c.name === 'kind')) this.db.exec('ALTER TABLE workspaces ADD COLUMN kind TEXT');
+    // ...and task deadlines.
+    const todoCols = this.db.prepare('PRAGMA table_info(todos)').all() as { name: string }[];
+    if (!todoCols.some((c) => c.name === 'due_at')) this.db.exec('ALTER TABLE todos ADD COLUMN due_at INTEGER');
     this.insertStmt = this.db.prepare(`
       INSERT OR IGNORE INTO events
         (id, workspace_id, agent_id, parent_agent_id, type, ts_ms, timestamp, sequence, runtime, summary, trace_id, span_id, payload)
@@ -176,9 +179,9 @@ export class EventStore {
 
   saveTodo(t: TodoItem): void {
     this.db.prepare(`
-      INSERT INTO todos (id, workspace_id, text, done, created_at, completed_at, position) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET text = excluded.text, done = excluded.done, completed_at = excluded.completed_at, position = excluded.position
-    `).run(t.id, t.workspaceId, t.text, t.done ? 1 : 0, t.createdAt, t.completedAt, t.position);
+      INSERT INTO todos (id, workspace_id, text, done, created_at, completed_at, position, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET text = excluded.text, done = excluded.done, completed_at = excluded.completed_at, position = excluded.position, due_at = excluded.due_at
+    `).run(t.id, t.workspaceId, t.text, t.done ? 1 : 0, t.createdAt, t.completedAt, t.position, t.dueAt ?? null);
   }
 
   deleteTodo(id: string): boolean {
@@ -246,5 +249,6 @@ function rowToTodo(r: Record<string, unknown>): TodoItem {
     createdAt: Number(r.created_at),
     completedAt: r.completed_at == null ? null : Number(r.completed_at),
     position: Number(r.position),
+    dueAt: r.due_at == null ? null : Number(r.due_at),
   };
 }
