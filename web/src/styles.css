@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@import "@fontsource-variable/nunito";
+
+/*
+ * Light, soft UI: white surfaces, cool-grey hairlines, one rounded typeface
+ * (Nunito) throughout. Status colours are tuned for contrast on white.
+ */
+@theme {
+  --font-sans: "Nunito Variable", "Nunito", ui-rounded, system-ui, sans-serif;
+  --font-display: "Nunito Variable", "Nunito", ui-rounded, system-ui, sans-serif;
+
+  --color-page: #ffffff;
+  --color-panel: #ffffff;
+  --color-subtle: #f6f7fb;
+  --color-sunk: #eef0f5;
+  --color-hover: #f3f5f9;
+  --color-chip: #eceff5;
+  --color-chip-strong: #e1e5ee;
+  --color-line: #e7e9f0;
+  --color-line-strong: #d5d9e3;
+  --color-ink: #1c2030;
+  --color-ink-muted: #5a6075;
+  --color-ink-faint: #8a90a4;
+
+  --color-st-running: #2f6fed;
+  --color-st-thinking: #7c5ce6;
+  --color-st-tool: #e39612;
+  --color-st-approval: #e8a800;
+  --color-st-blocked: #ea6a1f;
+  --color-st-failed: #e0464e;
+  --color-st-completed: #17975e;
+  --color-st-paused: #8a90a4;
+  --color-st-idle: #6371c9;
+  --color-st-cancelled: #9aa0b2;
+
+  --shadow-soft: 0 1px 2px rgba(28, 32, 48, 0.06), 0 4px 14px rgba(28, 32, 48, 0.07);
+  --shadow-lift: 0 2px 6px rgba(28, 32, 48, 0.08), 0 12px 32px rgba(28, 32, 48, 0.12);
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button { font: inherit; }
+  :focus-visible { outline: 2px solid var(--color-st-running); outline-offset: 2px; border-radius: 6px; }
+}
+.tabular { font-variant-numeric: tabular-nums; }
+.display { font-family: var(--font-display); font-weight: 750; letter-spacing: -0.01em; }
+
+/* thin scrollbars */
+.scroll-thin { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+
+/* Speech bubbles are positioned imperatively by the timeline renderer. */
+.bubble {
+  --bg: #ffffff;
+  --bd: #e1e4ec;
+  position: absolute;
+  top: 0; left: 0;
+  max-width: 270px;
+  padding: 2px 10px 3px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--bd);
+  color: var(--color-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: visible;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 1px 2px rgba(28, 32, 48, 0.06), 0 3px 10px rgba(28, 32, 48, 0.08);
+  transition: opacity 160ms ease-out, transform 160ms ease-out;
+  will-change: transform, opacity;
+}
+.bubble > span:first-child { display: inline-block; max-width: 236px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.bubble::after {
+  content: ""; position: absolute; left: var(--tail, 12px); bottom: -5px;
+  width: 8px; height: 8px; background: var(--bg);
+  border-right: 1px solid var(--bd); border-bottom: 1px solid var(--bd);
+  transform: rotate(45deg); border-bottom-right-radius: 2px;
+}
+.bubble:hover { --bd: #b9c0d0; }
+.bubble[data-tone="approval"] { --bg: #fff6d9; --bd: #f2d27a; color: #6b4a00; }
+.bubble[data-tone="failed"] { --bg: #fdecee; --bd: #f3b7bc; color: #9b1c25; }
+.bubble[data-tone="blocked"] { --bg: #fff0e6; --bd: #f6c39f; color: #92400e; }
+.bubble[data-tone="done"] { --bg: #e9f8f0; --bd: #a9e0c3; color: #0f6b42; }
+.bubble[data-tone="quiet"] { --bg: #f5f6fa; --bd: #e3e6ee; color: var(--color-ink-muted); font-weight: 500; }
+.bubble .more { margin-left: 6px; color: var(--color-ink-faint); font-size: 10.5px; }
+.reduced-motion .bubble { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bubble { transition: none; }
+}
